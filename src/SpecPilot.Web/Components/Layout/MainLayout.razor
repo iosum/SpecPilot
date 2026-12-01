@@ -1,0 +1,30 @@
+﻿@inherits LayoutComponentBase
+
+<div class="page sp-layout">
+    <div class="sidebar sp-sidebar">
+        <NavMenu />
+    </div>
+    <div class="sp-backdrop" onclick="window.closeSidebar()"></div>
+
+    <main>
+        <div class="top-row px-3">
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" class="sp-hamburger-btn" onclick="window.toggleSidebar()" title="收合／展開側邊選單" aria-label="切換側邊選單">
+                    ☰
+                </button>
+                <a class="sp-top-brand fw-bold text-decoration-none text-dark" href="">SpecPilot</a>
+            </div>
+            <span class="text-muted small text-truncate">📁 禾豐生活用品・採購簽核系統（示範專案）</span>
+        </div>
+
+        <article class="content px-3 px-md-4">
+            @Body
+        </article>
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>

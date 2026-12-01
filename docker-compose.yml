@@ -1,0 +1,42 @@
+services:
+  specpilot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: specpilot-web
+    ports:
+      - "5295:8080"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - AI__Provider=${AI_PROVIDER:-Gemini}
+      - SPECPILOT_WEBHOOK_SECRET=${SPECPILOT_WEBHOOK_SECRET:-specpilot-n8n-demo-secret}
+    volumes:
+      # 持久化向量索引、正式需求庫、SQLite 資料庫、Webhook 紀錄與用量帳本
+      - specpilot_data:/app/App_Data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # 選配：想連同真實 n8n 一起啟動時，執行：docker compose --profile automation up --build
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: specpilot-n8n
+    profiles: ["automation"]
+    ports:
+      - "5678:5678"
+    environment:
+      - SPECPILOT_WEBHOOK_SECRET=${SPECPILOT_WEBHOOK_SECRET:-specpilot-n8n-demo-secret}
+      - GENERIC_TIMEZONE=Asia/Taipei
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      specpilot:
+        condition: service_healthy
+
+volumes:
+  specpilot_data:
+  n8n_data:

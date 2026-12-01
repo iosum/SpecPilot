@@ -1,0 +1,344 @@
+@using System.Text.Json
+@implements IDisposable
+
+<div class="preview-wrapper">
+    <div class="preview-toolbar">
+        <span class="small fw-semibold text-muted">
+            @Title
+            @if (showPreview && hasNestedJson)
+            {
+                <span class="badge text-bg-info ms-1 fw-normal">已自動展開內嵌 JSON（無反斜線）</span>
+            }
+        </span>
+        <div class="btn-group btn-group-sm" role="group" aria-label="JSON 檢視切換">
+            <button type="button" class="btn @(showPreview ? "btn-primary" : "btn-outline-secondary") py-0 px-2" @onclick="() => showPreview = true">
+                ✨ 預覽
+            </button>
+            <button type="button" class="btn @(!showPreview ? "btn-primary" : "btn-outline-secondary") py-0 px-2" @onclick="() => showPreview = false">
+                {} 原始碼
+            </button>
+        </div>
+    </div>
+
+    @if (string.IsNullOrWhiteSpace(Json))
+    {
+        <div class="text-muted small">（無 JSON 內容）</div>
+    }
+    else if (!showPreview || parsedRoot is null)
+    {
+        <pre class="code mb-0" style="@StyleAttr">@prettyRawJson</pre>
+    }
+    else
+    {
+        <div class="json-preview @(Compact ? "json-preview-compact" : "")" style="@StyleAttr">
+            @RenderNode(parsedRoot.Value, 0)
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Json { get; set; }
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public bool DefaultPreview { get; set; } = true;
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public string MaxHeight { get; set; } = "460px";
+
+    private static readonly JsonSerializerOptions PrettyOpts = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private bool showPreview;
+    private string? lastJson;
+    private string prettyRawJson = "";
+    private JsonDocument? ownedDoc;
+    private JsonElement? parsedRoot;
+    private bool hasNestedJson;
+
+    private string StyleAttr => $"max-height: {MaxHeight}; overflow: auto;";
+
+    protected override void OnInitialized()
+    {
+        showPreview = DefaultPreview;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (lastJson == Json) return;
+        lastJson = Json;
+        ownedDoc?.Dispose();
+        ownedDoc = null;
+        parsedRoot = null;
+        hasNestedJson = false;
+
+        if (string.IsNullOrWhiteSpace(Json))
+        {
+            prettyRawJson = "";
+            return;
+        }
+
+        try
+        {
+            ownedDoc = JsonDocument.Parse(Json);
+            parsedRoot = ownedDoc.RootElement;
+            prettyRawJson = JsonSerializer.Serialize(parsedRoot.Value, PrettyOpts);
+            hasNestedJson = ContainsNestedJsonString(parsedRoot.Value, 0);
+        }
+        catch
+        {
+            prettyRawJson = Json;
+        }
+    }
+
+    private RenderFragment RenderNode(JsonElement el, int depth) => builder =>
+    {
+        if (depth > 8)
+        {
+            builder.AddContent(0, el.ToString());
+            return;
+        }
+
+        switch (el.ValueKind)
+        {
+            case JsonValueKind.Object:
+                RenderObject(builder, el, depth);
+                break;
+            case JsonValueKind.Array:
+                RenderArray(builder, el, depth);
+                break;
+            case JsonValueKind.String:
+                RenderString(builder, el.GetString() ?? "", depth);
+                break;
+            case JsonValueKind.Number:
+                builder.OpenElement(0, "span");
+                builder.AddAttribute(1, "class", "json-num");
+                builder.AddContent(2, el.GetRawText());
+                builder.CloseElement();
+                break;
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+                var b = el.GetBoolean();
+                builder.OpenElement(0, "span");
+                builder.AddAttribute(1, "class", b ? "badge text-bg-success-subtle text-success border border-success-subtle" : "badge text-bg-secondary-subtle text-secondary border");
+                builder.AddContent(2, b ? "true" : "false");
+                builder.CloseElement();
+                break;
+            default:
+                builder.OpenElement(0, "span");
+                builder.AddAttribute(1, "class", "text-muted fst-italic");
+                builder.AddContent(2, "null");
+                builder.CloseElement();
+                break;
+        }
+    };
+
+    private void RenderObject(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder, JsonElement obj, int depth)
+    {
+        var props = obj.EnumerateObject().ToList();
+        if (props.Count == 0)
+        {
+            builder.OpenElement(0, "span");
+            builder.AddAttribute(1, "class", "text-muted small");
+            builder.AddContent(2, "{}（空物件）");
+            builder.CloseElement();
+            return;
+        }
+
+        builder.OpenElement(0, "table");
+        builder.AddAttribute(1, "class", "table table-sm table-bordered mb-0 json-kv-table");
+        builder.OpenElement(2, "tbody");
+        var seq = 3;
+        foreach (var p in props)
+        {
+            builder.OpenElement(seq++, "tr");
+            builder.OpenElement(seq++, "th");
+            builder.AddAttribute(seq++, "class", "json-key");
+            builder.AddContent(seq++, p.Name);
+            builder.CloseElement();
+
+            builder.OpenElement(seq++, "td");
+            builder.AddAttribute(seq++, "class", "json-val");
+            builder.AddContent(seq++, RenderNode(p.Value, depth + 1));
+            builder.CloseElement();
+            builder.CloseElement();
+        }
+        builder.CloseElement();
+        builder.CloseElement();
+    }
+
+    private void RenderArray(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder, JsonElement arr, int depth)
+    {
+        var items = arr.EnumerateArray().ToList();
+        if (items.Count == 0)
+        {
+            builder.OpenElement(0, "span");
+            builder.AddAttribute(1, "class", "text-muted small");
+            builder.AddContent(2, "[]（空清單）");
+            builder.CloseElement();
+            return;
+        }
+
+        // 若是「物件陣列」且欄位數 <= 8，直接渲染成超易讀的表格！
+        if (items.All(x => x.ValueKind == JsonValueKind.Object))
+        {
+            var cols = items
+                .SelectMany(o => o.EnumerateObject().Select(p => p.Name))
+                .Distinct()
+                .ToList();
+
+            if (cols.Count is >= 1 and <= 8)
+            {
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "table-responsive");
+                builder.OpenElement(2, "table");
+                builder.AddAttribute(3, "class", "table table-sm table-bordered table-striped mb-0 small");
+                builder.OpenElement(4, "thead");
+                builder.AddAttribute(5, "class", "table-light");
+                builder.OpenElement(6, "tr");
+                var seq = 7;
+                foreach (var c in cols)
+                {
+                    builder.OpenElement(seq++, "th");
+                    builder.AddContent(seq++, c);
+                    builder.CloseElement();
+                }
+                builder.CloseElement();
+                builder.CloseElement();
+
+                builder.OpenElement(seq++, "tbody");
+                foreach (var item in items)
+                {
+                    builder.OpenElement(seq++, "tr");
+                    foreach (var c in cols)
+                    {
+                        builder.OpenElement(seq++, "td");
+                        if (item.TryGetProperty(c, out var val))
+                            builder.AddContent(seq++, RenderNode(val, depth + 1));
+                        else
+                            builder.AddContent(seq++, "—");
+                        builder.CloseElement();
+                    }
+                    builder.CloseElement();
+                }
+                builder.CloseElement();
+                builder.CloseElement();
+                builder.CloseElement();
+                return;
+            }
+        }
+
+        // 若是純字串／數字的短陣列，用標籤或條列顯示
+        if (items.All(x => x.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False))
+        {
+            var allShort = items.All(x => x.ToString().Length <= 36);
+            if (allShort)
+            {
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "d-flex flex-wrap gap-1");
+                var seq = 2;
+                foreach (var item in items)
+                {
+                    builder.OpenElement(seq++, "span");
+                    builder.AddAttribute(seq++, "class", "badge text-bg-light border text-dark fw-normal");
+                    builder.AddContent(seq++, item.ValueKind == JsonValueKind.String ? item.GetString() : item.GetRawText());
+                    builder.CloseElement();
+                }
+                builder.CloseElement();
+                return;
+            }
+        }
+
+        // 一般陣列（含二維陣列或深層物件）
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "class", "d-flex flex-column gap-1");
+        var idx = 0;
+        var s = 2;
+        foreach (var item in items)
+        {
+            builder.OpenElement(s++, "div");
+            builder.AddAttribute(s++, "class", "border rounded p-1 bg-white");
+            builder.OpenElement(s++, "div");
+            builder.AddAttribute(s++, "class", "text-muted");
+            builder.AddAttribute(s++, "style", "font-size: 0.72rem;");
+            builder.AddContent(s++, $"#{++idx}");
+            builder.CloseElement();
+            builder.AddContent(s++, RenderNode(item, depth + 1));
+            builder.CloseElement();
+        }
+        builder.CloseElement();
+    }
+
+    private void RenderString(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder, string str, int depth)
+    {
+        // 自動展開「包在字串裡面的 JSON」（例如 MCP tools/call 回傳的 result.content[0].text），徹底消除滿螢幕反斜線！
+        if (depth <= 6 && TryParseNestedJson(str, out var nestedDoc))
+        {
+            using (nestedDoc)
+            {
+                var cloned = nestedDoc.RootElement.Clone();
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "json-nested-box");
+                builder.OpenElement(2, "div");
+                builder.AddAttribute(3, "class", "json-nested-label");
+                builder.AddContent(4, "📦 已展開內嵌 JSON");
+                builder.CloseElement();
+                builder.AddContent(5, RenderNode(cloned, depth + 1));
+                builder.CloseElement();
+                return;
+            }
+        }
+
+        builder.OpenElement(0, "span");
+        builder.AddAttribute(1, "class", "json-str");
+        builder.AddContent(2, str);
+        builder.CloseElement();
+    }
+
+    private static bool TryParseNestedJson(string text, out JsonDocument doc)
+    {
+        doc = null!;
+        var t = text.Trim();
+        if (t.Length < 2) return false;
+        if (!((t[0] == '{' && t[^1] == '}') || (t[0] == '[' && t[^1] == ']'))) return false;
+        try
+        {
+            doc = JsonDocument.Parse(t);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool ContainsNestedJsonString(JsonElement el, int depth)
+    {
+        if (depth > 6) return false;
+        switch (el.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var p in el.EnumerateObject())
+                    if (ContainsNestedJsonString(p.Value, depth + 1)) return true;
+                return false;
+            case JsonValueKind.Array:
+                foreach (var item in el.EnumerateArray())
+                    if (ContainsNestedJsonString(item, depth + 1)) return true;
+                return false;
+            case JsonValueKind.String:
+                if (TryParseNestedJson(el.GetString() ?? "", out var d))
+                {
+                    d.Dispose();
+                    return true;
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        ownedDoc?.Dispose();
+    }
+}

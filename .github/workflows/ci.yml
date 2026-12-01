@@ -1,0 +1,35 @@
+name: SpecPilot CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore SpecPilot.slnx
+
+      - name: Build solution (Release)
+        run: dotnet build SpecPilot.slnx --configuration Release --no-restore
+
+      - name: Run xUnit unit tests (0-Token, no API key required)
+        run: dotnet test SpecPilot.slnx --configuration Release --no-build --verbosity normal
+
+      - name: Verify Golden Dataset Integrity (71/71 refs)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python demo-data/tools/verify_golden.py

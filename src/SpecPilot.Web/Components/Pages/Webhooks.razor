@@ -1,0 +1,317 @@
+@page "/webhooks"
+@rendermode InteractiveServer
+@using System.Diagnostics
+@using System.Text
+@using System.Text.Json
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject NavigationManager Nav
+@inject IHttpClientFactory HttpFactory
+@inject WebhookLogStore LogStore
+@inject IWebHostEnvironment Env
+
+<PageTitle>Workflow 自動化 (n8n Webhook) - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">⚡ F10 Workflow 自動化：n8n Email 收信 → Webhook 自動匯入</h1>
+<p class="text-muted">外部系統（如 n8n 監聽專案信箱）收到會議紀錄後，帶上 <code>X-Webhook-Secret</code> 自動呼叫 <code>POST @WebhookUrl</code>：系統完成<b>冪等去重 → 個資遮罩 → 向量索引 → 候選需求萃取 → F6 衝突偵測</b>，再把警示摘要回傳給 n8n 發送 Teams / Slack 通知。</p>
+
+<div class="alert alert-light border small mb-3">
+    <b>🔄 端到端流程：</b>
+    <code>📧 Email / 表單</code> → <code>⚡ n8n Workflow</code> → <code>🔐 POST /api/webhooks/ingest（Secret 驗證 ＋ Message-Id 冪等去重）</code> → <code>🛡️ PII 遮罩</code> → <code>📦 向量索引 ＋ 需求萃取 ＋ F6 衝突偵測</code> → <code>🔔 回傳 n8n 分流通知</code>
+</div>
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <div class="card mb-3">
+            <div class="card-header">1. 模擬 n8n 觸發 Webhook（真實送出 HTTP POST 至 /api/webhooks/ingest）</div>
+            <div class="card-body">
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button class="btn btn-sm btn-primary" @onclick="SendNormalConflictEmailAsync" disabled="@busy">
+                        📧 ① 模擬 n8n 匯入新 Email（含個資＋簽核變更衝突）
+                    </button>
+                    <button class="btn btn-sm btn-outline-success" @onclick="ResendSameEventAsync" disabled="@busy">
+                        🔁 ② 重送同一封 Email（測冪等去重・0 Token）
+                    </button>
+                    <button class="btn btn-sm btn-outline-danger" @onclick="SendInvalidSecretAsync" disabled="@busy">
+                        🛑 ③ 模擬錯誤 Secret（測 401 攔截）
+                    </button>
+                </div>
+
+                <div class="row g-2 mb-2 small">
+                    <div class="col-md-4">
+                        <label class="form-label mb-1 fw-semibold">X-Webhook-Secret Header</label>
+                        <input type="password" class="form-control form-control-sm font-monospace" placeholder="請輸入 X-Webhook-Secret" @bind="secretInput" disabled="@busy" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label mb-1 fw-semibold">ExternalEventId（如 Email Message-Id）</label>
+                        <input class="form-control form-control-sm font-monospace" @bind="eventIdInput" disabled="@busy" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label mb-1 fw-semibold">寄件者（自動遮罩 Email）</label>
+                        <input class="form-control form-control-sm" @bind="senderInput" disabled="@busy" />
+                    </div>
+                </div>
+
+                <div class="mb-2 small">
+                    <label class="form-label mb-1 fw-semibold">會議標題</label>
+                    <input class="form-control form-control-sm" @bind="titleInput" disabled="@busy" />
+                </div>
+
+                <div class="mb-2 small">
+                    <label class="form-label mb-1 fw-semibold">信件／會議內容（可包含手機、Email 測試 PII 自動遮罩）</label>
+                    <textarea class="form-control form-control-sm font-monospace" rows="5" @bind="contentInput" disabled="@busy"></textarea>
+                </div>
+
+                <div class="d-flex flex-wrap gap-3 align-items-center mb-3 small">
+                    <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" @bind="autoIndex" disabled="@busy" />自動更新向量庫</label>
+                    <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" @bind="autoExtract" disabled="@busy" />自動萃取需求</label>
+                    <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" @bind="autoConflict" disabled="@busy" />自動跑 F6 衝突偵測</label>
+                    <button class="btn btn-sm btn-dark ms-auto" @onclick="SendCustomAsync" disabled="@busy">
+                        @if (busy)
+                        {
+                            <span class="spinner-border spinner-border-sm me-1"></span><span>Webhook 處理中…</span>
+                        }
+                        else
+                        {
+                            <span>▶ 送出自訂 Webhook</span>
+                        }
+                    </button>
+                </div>
+
+                @if (error is not null)
+                {
+                    <div class="alert alert-danger py-2 small">@error</div>
+                }
+
+                @if (lastStatusCode > 0)
+                {
+                    <div class="alert @(lastStatusCode == 200 ? "alert-success" : "alert-danger") py-2 small mb-2">
+                        <b>HTTP @lastStatusCode</b>（耗時 @lastElapsedMs ms）
+                        @if (lastStatusCode == 401)
+                        {
+                            <span>— 🛑 驗證失敗：非法的 <code>X-Webhook-Secret</code> 已被擋在門外，消耗 0 Token。</span>
+                        }
+                    </div>
+                }
+
+                @if (lastRequestJson is not null)
+                {
+                    <div class="mb-3">
+                        <JsonPreview Json="@lastRequestJson" Title="📤 Request Payload（POST /api/webhooks/ingest）" Compact="true" MaxHeight="220px" />
+                    </div>
+                }
+
+                @if (lastResponseJson is not null)
+                {
+                    <JsonPreview Json="@lastResponseJson" Title="📥 Webhook Response（回傳給 n8n 下一步分流通知）" MaxHeight="440px" />
+                }
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>📜 2. Webhook 執行紀錄與冪等清單（@LogStore.Receipts.Count 筆）</span>
+                <button class="btn btn-sm btn-outline-danger py-0" @onclick="ClearLogsAsync" disabled="@(busy || LogStore.Receipts.Count == 0)">清空紀錄</button>
+            </div>
+            <div class="card-body p-0">
+                @if (LogStore.Receipts.Count == 0)
+                {
+                    <div class="p-3 text-muted small">尚無紀錄。點上方「📧 ① 模擬 n8n 匯入新 Email」立即實測！</div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0 small align-middle">
+                            <thead class="table-light">
+                                <tr><th>單號</th><th>時間</th><th>EventId</th><th>標題</th><th>PII遮罩</th><th>向量塊</th><th>候選/衝突</th><th>耗時</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in LogStore.Receipts)
+                                {
+                                    <tr class="@(r.ConflictCount > 0 ? "table-warning" : "")">
+                                        <td class="font-monospace fw-semibold text-nowrap">@r.ReceiptId</td>
+                                        <td class="text-nowrap">@r.ReceivedAt.ToString("HH:mm:ss")</td>
+                                        <td class="font-monospace">@(r.ExternalEventId ?? "—")</td>
+                                        <td>@r.Title</td>
+                                        <td>@(r.PiiMaskedCount > 0 ? $"🛡️ {r.PiiMaskedCount} 處" : "0")</td>
+                                        <td>+@r.ChunksIndexed</td>
+                                        <td class="text-nowrap">
+                                            @r.CandidateRequirementCount 條
+                                            @if (r.ConflictCount > 0)
+                                            {
+                                                <span class="badge text-bg-warning ms-1">⚠️ 衝突 @r.ConflictCount</span>
+                                            }
+                                            @if (r.DuplicateCount > 0)
+                                            {
+                                                <span class="badge text-bg-info ms-1">重複 @r.DuplicateCount</span>
+                                            }
+                                        </td>
+                                        <td class="text-nowrap">@r.ElapsedMs ms</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-5">
+        <div class="card mb-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>📦 3. 可直接匯入 n8n 的 Workflow JSON</span>
+                <a class="btn btn-sm btn-outline-primary py-0" href="/api/webhooks/n8n-workflow" download>📥 下載 .json</a>
+            </div>
+            <div class="card-body small">
+                <p class="text-muted mb-2">位於專案 <code>n8n/specpilot-email-ingest.workflow.json</code>，打開 n8n → Import from File 即可直接使用（6 個節點：收信 → 整理 Message-Id → 呼叫 Webhook → 判斷衝突 → 分流發通知）：</p>
+                <JsonPreview Json="@workflowJson" Title="specpilot-email-ingest.workflow.json" DefaultPreview="true" Compact="true" MaxHeight="360px" />
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">🎤 4. 面試常考：什麼時候用 n8n、什麼時候自己寫 C#？</div>
+            <div class="card-body small">
+                <table class="table table-sm table-bordered mb-2">
+                    <thead class="table-light">
+                        <tr><th>交給 n8n（外圍膠水層）</th><th>自己寫 C#（核心業務與安全層）</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>收 Email (IMAP)、監聽 Google Drive / Slack / Line、定時排程、發 Teams 通知</td>
+                            <td>個資遮罩、RAG 切塊與向量索引、需求萃取、F6 衝突偵測、四道 SQL 安全鎖、冪等去重</td>
+                        </tr>
+                        <tr>
+                            <td>連接器多、業務常改通知管道，低程式碼拖拉最省時</td>
+                            <td>需要單元測試、版本控制、嚴格資安防線、效能與資料一致性控管</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div class="text-muted"><b>黃金切分原則：</b>n8n 負責「外部事件觸發與通知分流」，C# 後端透過有驗證與冪等保護的 Webhook API 掌握「核心 AI 邏輯與資料主權」。</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private string WebhookUrl => $"{Nav.BaseUri.TrimEnd('/')}/api/webhooks/ingest";
+
+    private string secretInput = "";
+    private string eventIdInput = "msg-2026-0420-urgent-001";
+    private string senderInput = "王志明 <wang.zm@hefeng-demo.com.tw>";
+    private string titleInput = "臨時簽核門檻調整通知（Email 自動匯入）";
+    private string contentInput = """
+        ## 臨時簽核門檻調整會議紀錄
+        日期：2026-04-20
+        紀錄人：王志明（聯絡電話：0912-345-678，Email：wang.zm@hefeng-demo.com.tw）
+
+        ## 決議事項
+        1. 王志明提出：原本一般請購單採兩層簽核（課長 → 部門主管），即日起只要金額超過 2 萬元，全面改為四層簽核（課長 → 部門主管 → 財務長 → 總經理），且不可代理簽核。
+        2. 林佩君提出：系統需於每日 18:00 自動寄出「尚未簽核請購單」提醒信給主管。
+        """;
+
+    private bool autoIndex = true;
+    private bool autoExtract = true;
+    private bool autoConflict = true;
+
+    private bool busy;
+    private string? error;
+    private int lastStatusCode;
+    private long lastElapsedMs;
+    private string? lastRequestJson;
+    private string? lastResponseJson;
+    private string workflowJson = "";
+
+    protected override void OnInitialized()
+    {
+        // 僅於本機 Development 環境預填示範密鑰；正式環境絕不把真實 Secret 送進瀏覽器 DOM！
+        secretInput = Env.IsDevelopment() ? LogStore.ExpectedSecret : "";
+        var inApp = Path.GetFullPath(Path.Combine(Env.ContentRootPath, "n8n", "specpilot-email-ingest.workflow.json"));
+        var inRepo = Path.GetFullPath(Path.Combine(Env.ContentRootPath, "..", "..", "n8n", "specpilot-email-ingest.workflow.json"));
+        var path = File.Exists(inApp) ? inApp : inRepo;
+        workflowJson = File.Exists(path) ? File.ReadAllText(path) : "{}";
+    }
+
+    private Task SendNormalConflictEmailAsync()
+    {
+        if (Env.IsDevelopment()) secretInput = LogStore.ExpectedSecret;
+        eventIdInput = "msg-2026-0420-urgent-001";
+        return SendCustomAsync();
+    }
+
+    private Task ResendSameEventAsync()
+    {
+        if (Env.IsDevelopment()) secretInput = LogStore.ExpectedSecret;
+        eventIdInput = "msg-2026-0420-urgent-001";
+        return SendCustomAsync();
+    }
+
+    private async Task SendInvalidSecretAsync()
+    {
+        var saved = secretInput;
+        secretInput = "wrong-secret-12345";
+        await SendCustomAsync();
+        secretInput = saved;
+    }
+
+    private async Task SendCustomAsync()
+    {
+        busy = true;
+        error = null;
+        lastStatusCode = 0;
+        lastResponseJson = null;
+
+        var payload = new WebhookIngestRequest(
+            Source: "n8n-email",
+            ExternalEventId: eventIdInput,
+            Sender: senderInput,
+            Title: titleInput,
+            Date: DateTime.Today.ToString("yyyy-MM-dd"),
+            Content: contentInput,
+            AutoIndexVector: autoIndex,
+            AutoExtract: autoExtract,
+            AutoDetectConflicts: autoConflict);
+
+        lastRequestJson = JsonSerializer.Serialize(payload, PrettyJson);
+        StateHasChanged();
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var client = HttpFactory.CreateClient("AgentApi");
+            using var req = new HttpRequestMessage(HttpMethod.Post, WebhookUrl)
+            {
+                Content = new StringContent(lastRequestJson, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("X-Webhook-Secret", secretInput);
+
+            using var resp = await client.SendAsync(req);
+            var raw = await resp.Content.ReadAsStringAsync();
+            sw.Stop();
+
+            lastStatusCode = (int)resp.StatusCode;
+            lastElapsedMs = sw.ElapsedMilliseconds;
+            lastResponseJson = raw;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ClearLogsAsync()
+    {
+        await LogStore.ClearAsync();
+    }
+}

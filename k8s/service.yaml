@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: specpilot-web
+spec:
+  type: ClusterIP
+  selector:
+    app: specpilot-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

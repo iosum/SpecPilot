@@ -1,0 +1,113 @@
+@page "/versions"
+@rendermode InteractiveServer
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject VersionDiffService DiffService
+
+<PageTitle>版本差異管理 - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">🗂️ 文件版本差異與增量索引（F19）</h1>
+<p class="text-muted">比較同一場會議的 <b>M03 v1（3/19 初版）</b> 與 <b>M03 v2（3/20 修訂版）</b>：包含純 C# 逐行 LCS Diff、增量索引（只重算變動段落的 Embedding）、與 AI 變更重點整理。</p>
+
+<div class="mb-3 d-flex gap-2 align-items-center">
+    <button class="btn btn-primary" @onclick="RunAiSummaryAsync" disabled="@busy">
+        @if (busy)
+        {
+            <span class="spinner-border spinner-border-sm me-1"></span><span>AI 整理變更重點中…</span>
+        }
+        else
+        {
+            <span>🤖 執行 AI 變更重點整理</span>
+        }
+    </button>
+    @if (report?.AiSummary is not null)
+    {
+        <span class="small text-muted">耗時 @report.AiElapsed.TotalSeconds.ToString("0.0") 秒</span>
+    }
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger"><b>發生錯誤：</b>@error</div>
+}
+
+@if (report is not null)
+{
+    var cd = report.ChunkDiff;
+    <div class="card mb-3 border-success">
+        <div class="card-header bg-success-subtle">⚡ 增量索引分析（Chunk SHA-256 Hash 比對）</div>
+        <div class="card-body">
+            <div class="row text-center mb-2">
+                <div class="col"><div class="metric">@cd.NewChunkCount</div><div class="small text-muted">v2 總段落數</div></div>
+                <div class="col"><div class="metric text-success">@cd.UnchangedCount</div><div class="small text-muted">完全沒變（跳過重算 Embedding）</div></div>
+                <div class="col"><div class="metric text-warning">@cd.AddedOrModifiedCount</div><div class="small text-muted">新增／修改（只重算這些）</div></div>
+                <div class="col"><div class="metric text-secondary">@cd.RemovedCount</div><div class="small text-muted">v1 舊段落（標記過期移除）</div></div>
+            </div>
+            <div class="small">
+                <b>🔄 需重算的段落：</b>@string.Join("、", cd.ChangedSections)<br />
+                <b>✅ 可直接復用舊向量的段落：</b>@string.Join("、", cd.UnchangedSections)
+            </div>
+        </div>
+    </div>
+
+    @if (report.AiSummary is { } ai)
+    {
+        <div class="card mb-3 border-primary">
+            <div class="card-header bg-primary-subtle">🤖 AI 整理的變更重點（Structured Output）</div>
+            <div class="card-body">
+                <p class="fw-semibold mb-2">@ai.Overview</p>
+                <table class="table table-sm mb-0 small">
+                    <thead><tr><th>變更項目</th><th>v1（舊版）</th><th>v2（新版）</th><th>影響系統需求？</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in ai.Changes)
+                        {
+                            <tr>
+                                <td class="fw-semibold">@c.Field</td>
+                                <td class="text-muted">@c.Before</td>
+                                <td><b>@c.After</b></td>
+                                <td>@(c.AffectsRequirement ? "✅ 會影響需求" : "僅文書／名單修正")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <div class="card">
+        <div class="card-header">📝 逐行差異（LCS Diff：M03 v1 → M03 v2）</div>
+        <div class="card-body p-0">
+            <div class="diff-view">
+                @foreach (var line in report.Lines)
+                {
+                    var cls = line.Kind switch { "add" => "diff-add", "del" => "diff-del", _ => "diff-same" };
+                    var prefix = line.Kind switch { "add" => "+ ", "del" => "− ", _ => "  " };
+                    <div class="@cls">@prefix@line.Text</div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private VersionDiffReport? report;
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // 載入頁面時先跑純 C# Diff 與增量索引分析（0 ms、不花 Token）
+        report = await DiffService.CompareAsync("M03v1", "M03v2", includeAiSummary: false);
+    }
+
+    private async Task RunAiSummaryAsync()
+    {
+        busy = true; error = null;
+        try
+        {
+            report = await DiffService.CompareAsync("M03v1", "M03v2", includeAiSummary: true);
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

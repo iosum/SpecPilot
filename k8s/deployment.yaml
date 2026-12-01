@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: specpilot-web
+  labels:
+    app: specpilot-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: specpilot-web
+  template:
+    metadata:
+      labels:
+        app: specpilot-web
+    spec:
+      containers:
+        - name: specpilot-web
+          image: specpilot-web:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AI__Provider
+              value: "Gemini"
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: specpilot-secrets
+                  key: GEMINI_API_KEY
+            - name: SPECPILOT_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: specpilot-secrets
+                  key: SPECPILOT_WEBHOOK_SECRET
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: app-data
+              mountPath: /app/App_Data
+      volumes:
+        - name: app-data
+          persistentVolumeClaim:
+            claimName: specpilot-data-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: specpilot-data-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi

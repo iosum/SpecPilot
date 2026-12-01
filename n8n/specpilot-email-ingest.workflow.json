@@ -1,0 +1,121 @@
+{
+  "name": "SpecPilot - Email 自動匯入會議紀錄並偵測衝突 (F10)",
+  "nodes": [
+    {
+      "id": "1",
+      "name": "Email Trigger (IMAP)",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "options": {
+          "customEmailConfig": "[\"UNSEEN\", [\"SUBJECT\", \"[會議紀錄]\"]]"
+        }
+      }
+    },
+    {
+      "id": "2",
+      "name": "整理信件與 Message-Id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nreturn [{\n  json: {\n    source: 'n8n-email',\n    externalEventId: item.messageId || `mail-${Date.now()}`,\n    sender: item.from || 'unknown',\n    title: (item.subject || '未命名會議紀錄').replace('[會議紀錄]', '').trim(),\n    date: new Date().toISOString().slice(0, 10),\n    content: item.textPlain || item.text || '',\n    autoIndexVector: true,\n    autoExtract: true,\n    autoDetectConflicts: true\n  }\n}];"
+      }
+    },
+    {
+      "id": "3",
+      "name": "呼叫 SpecPilot Webhook API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5295/api/webhooks/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "={{ $env.SPECPILOT_WEBHOOK_SECRET || 'specpilot-n8n-demo-secret' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "4",
+      "name": "是否偵測到需求衝突？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [940, 300],
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.conflictCount }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5",
+      "name": "發送衝突警示通知 (Teams / Slack)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEAM_NOTIFY_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.suggestedNotification, receiptId: $json.receiptId, alerts: $json.alerts }) }}"
+      }
+    },
+    {
+      "id": "6",
+      "name": "發送匯入完成摘要通知",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 400],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEAM_NOTIFY_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.suggestedNotification, receiptId: $json.receiptId }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Email Trigger (IMAP)": {
+      "main": [[{ "node": "整理信件與 Message-Id", "type": "main", "index": 0 }]]
+    },
+    "整理信件與 Message-Id": {
+      "main": [[{ "node": "呼叫 SpecPilot Webhook API", "type": "main", "index": 0 }]]
+    },
+    "呼叫 SpecPilot Webhook API": {
+      "main": [[{ "node": "是否偵測到需求衝突？", "type": "main", "index": 0 }]]
+    },
+    "是否偵測到需求衝突？": {
+      "main": [
+        [{ "node": "發送衝突警示通知 (Teams / Slack)", "type": "main", "index": 0 }],
+        [{ "node": "發送匯入完成摘要通知", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

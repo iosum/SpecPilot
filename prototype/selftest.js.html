@@ -1,0 +1,51 @@
+<script>
+// Self-test harness appended to a copy of index.html (not shipped). Exercises every page and action.
+window.__errors = [];
+window.addEventListener("error", e => window.__errors.push(e.message));
+window.addEventListener("unhandledrejection", e => window.__errors.push(String(e.reason && e.reason.stack || e.reason)));
+(async () => {
+  const log = [];
+  const ok = (cond, msg) => log.push((cond ? "PASS " : "FAIL ") + msg);
+  try {
+    for (const id of LIST) {
+      S.selectedDoc = id;
+      for (const tab of ["summary", "content", "diff"]) { S.docTab = tab; go("meetings"); }
+    }
+    S.selectedDoc = "M03v2"; S.docTab = "diff"; go("meetings");
+    ok(document.querySelector(".diff .add"), "M03 diff shows added lines");
+    S.selectedDoc = "M05"; go("meetings");
+    await uploadM05();
+    ok(S.uploaded.M05, "M05 upload flow");
+    go("requirements");
+    ok(document.querySelectorAll(".qcard").length === 5, "review queue has 5 items: " + document.querySelectorAll(".qcard").length);
+    let btn;
+    while ((btn = document.querySelector('[data-act="accepted"],[data-act="merged"]'))) btn.click();
+    const rows = document.querySelectorAll(".card table tr").length - 1;
+    ok(rows === 21, "requirement table has 21 rows: " + rows);
+    ok(document.body.innerHTML.includes("已變更（見 REQ-018）"), "REQ-005 marked as changed");
+    go("assistant");
+    for (const q of ALLQ) {
+      await ask(q.question);
+      const last = S.chat[S.chat.length - 1].html;
+      ok(!last.includes("原型模式"), "answered " + q.id);
+    }
+    await ask("今天天氣如何");
+    ok(S.chat[S.chat.length - 1].html.includes("原型模式"), "unknown question falls back");
+    let hl = 0, total = 0;
+    for (const ref of REFS) {
+      if (!ref.quote) continue;
+      total++; openSource(ref); await new Promise(r => setTimeout(r, 80));
+      if (document.querySelector("#modalBody mark, #modalBody .hl")) hl++; else log.push("WARN no highlight: " + ref.doc + " " + ref.quote);
+      closeModal();
+    }
+    ok(hl === total, `quote highlights ${hl}/${total}`);
+    const uref = REFS.find(r => r.utterance); openSource(uref); await new Promise(r => setTimeout(r, 80));
+    ok(document.querySelector("#modalBody tr.hl"), "utterance row highlighted"); closeModal();
+    go("settings"); const local = document.querySelector('input[value="local"]'); local.checked = true; local.onchange();
+    ok($("#modelBadge").textContent.includes("Ollama"), "provider switch");
+    renderTour(); ok(document.querySelectorAll("[data-tour]").length === 6, "tour has 6 steps");
+  } catch (e) { log.push("FAIL exception " + e.stack); }
+  log.push("errors: " + JSON.stringify(window.__errors));
+  const pre = document.createElement("pre"); pre.id = "selftest"; pre.textContent = log.join("\n"); document.body.appendChild(pre);
+})();
+</script>

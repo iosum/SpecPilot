@@ -1,0 +1,248 @@
+@page "/api-docs"
+@rendermode InteractiveServer
+@using System.Diagnostics
+@using System.Text.Json
+@inject NavigationManager Nav
+@inject IHttpClientFactory HttpFactory
+
+<PageTitle>API 規格書 (OpenAPI) - SpecPilot</PageTitle>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h1 class="h3 mb-1">📘 OpenAPI 規格書（自動從程式生成）</h1>
+        <p class="text-muted mb-0">由 <code>Microsoft.AspNetCore.OpenApi</code> 即時從 Minimal API 產出標準 OpenAPI 文件（<code>/openapi/v1.json</code>），確保文件永遠與程式碼同步。配套系統架構與 ERD 請見專案 <code>docs/SAD.md</code> 與 <code>docs/UAT_PLAN.md</code>。</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-sm btn-outline-primary" href="/openapi/v1.json" target="_blank">📄 開啟 /openapi/v1.json</a>
+        <a class="btn btn-sm btn-primary" href="/openapi/v1.json" download="specpilot-openapi-v1.json">📥 下載 OpenAPI JSON</a>
+    </div>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger py-2 small">@error</div>
+}
+else if (loading)
+{
+    <div class="text-muted small"><span class="spinner-border spinner-border-sm me-1"></span>載入 OpenAPI 規格中…</div>
+}
+else
+{
+    <div class="row g-3 mb-3">
+        <div class="col-md-4">
+            <div class="card card-body py-2 text-center">
+                <div class="metric">@endpoints.Count</div>
+                <div class="small text-muted">已自動探索的 REST API 端點數</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card card-body py-2 text-center">
+                <div class="metric text-success">@openApiVersion</div>
+                <div class="small text-muted">OpenAPI 規範版本（即時生成）</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card card-body py-2 text-center">
+                <div class="metric text-info">@schemaCount</div>
+                <div class="small text-muted">自動萃取的 Request / Response Schema 數</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-xl-7">
+            <div class="card mb-3">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>🔌 API 端點目錄（點擊 GET 端點可即時試打）</span>
+                    <input class="form-control form-control-sm" style="width: 210px;" placeholder="篩選路徑或方法…" @bind="filter" @bind:event="oninput" />
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover mb-0 small align-middle">
+                            <thead class="table-light">
+                                <tr><th style="width: 82px;">方法</th><th>路徑</th><th>所屬模組</th><th style="width: 90px;">操作</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var ep in FilteredEndpoints)
+                                {
+                                    var badge = ep.Method switch
+                                    {
+                                        "GET" => "text-bg-success",
+                                        "POST" => "text-bg-primary",
+                                        "DELETE" => "text-bg-danger",
+                                        _ => "text-bg-secondary"
+                                    };
+                                    <tr>
+                                        <td><span class="badge @badge font-monospace">@ep.Method</span></td>
+                                        <td class="font-monospace fw-semibold">@ep.Path</td>
+                                        <td class="text-muted">@ep.Module</td>
+                                        <td>
+                                            @if (ep.Method == "GET" && !ep.Path.Contains('{') && ep.Path != "/api/audio/m06")
+                                            {
+                                                <button class="btn btn-sm btn-outline-success py-0 px-2" @onclick="() => TryGetAsync(ep.Path)" disabled="@tryBusy">
+                                                    ▶ 試打
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <span class="text-muted">—</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">📦 完整 OpenAPI 3.1 規格檔（支援 Preview / Raw 切換）</div>
+                <div class="card-body">
+                    <JsonPreview Json="@rawOpenApiJson" Title="GET /openapi/v1.json" DefaultPreview="false" Compact="true" MaxHeight="420px" />
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-5">
+            <div class="card mb-3">
+                <div class="card-header">⚡ 即時 GET 端點試打結果</div>
+                <div class="card-body">
+                    @if (tryResultJson is null && !tryBusy)
+                    {
+                        <p class="text-muted small mb-0">點左側任一綠色 <code>GET</code> 端點的「▶ 試打」（例如 <code>/health</code>、<code>/api/sql/schema</code>、<code>/api/usage</code>、<code>/api/agent/tools</code>），即可即時看到回應預覽！</p>
+                    }
+                    else if (tryBusy)
+                    {
+                        <div class="small text-muted"><span class="spinner-border spinner-border-sm me-1"></span>呼叫 <code>@tryTargetPath</code> 中…</div>
+                    }
+                    else
+                    {
+                        <JsonPreview Json="@tryResultJson" Title="@($"GET {tryTargetPath}（HTTP {tryStatus}・⏱ {tryElapsedMs} ms）")" Compact="true" MaxHeight="480px" />
+                    }
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">📐 配套 SA/SD 與 UAT 正式文件位置</div>
+                <div class="card-body small">
+                    <ul class="mb-0 ps-3">
+                        <li class="mb-1"><b><code>docs/SAD.md</code>：</b>系統架構圖、功能流程圖、3 表 ERD、3 張核心時序圖、UC-01～UC-08 使用案例、ADR-01～ADR-06 技術決策紀錄。</li>
+                        <li class="mb-1"><b><code>docs/UAT_PLAN.md</code>：</b>12 項端到端 UAT 驗收測試案例、AI Golden Eval 量化門檻與簽核表。</li>
+                        <li><b><code>POST /mcp</code>：</b>標準 MCP Server 端點（請見 <a href="mcp-demo">🔌 MCP Server</a> 頁面測試）。</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record ApiEndpointRow(string Method, string Path, string Module);
+
+    private bool loading = true;
+    private string? error;
+    private string openApiVersion = "3.1";
+    private int schemaCount;
+    private string rawOpenApiJson = "{}";
+    private List<ApiEndpointRow> endpoints = [];
+    private string filter = "";
+
+    private bool tryBusy;
+    private string? tryTargetPath;
+    private int tryStatus;
+    private long tryElapsedMs;
+    private string? tryResultJson;
+
+    private IEnumerable<ApiEndpointRow> FilteredEndpoints =>
+        string.IsNullOrWhiteSpace(filter)
+            ? endpoints
+            : endpoints.Where(e =>
+                e.Path.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                e.Method.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                e.Module.Contains(filter, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var client = HttpFactory.CreateClient("AgentApi");
+            var url = $"{Nav.BaseUri.TrimEnd('/')}/openapi/v1.json";
+            rawOpenApiJson = await client.GetStringAsync(url);
+
+            using var doc = JsonDocument.Parse(rawOpenApiJson);
+            if (doc.RootElement.TryGetProperty("openapi", out var ver))
+                openApiVersion = ver.GetString() ?? "3.1";
+            if (doc.RootElement.TryGetProperty("components", out var comps) &&
+                comps.TryGetProperty("schemas", out var schemas))
+            {
+                schemaCount = schemas.EnumerateObject().Count();
+            }
+
+            if (doc.RootElement.TryGetProperty("paths", out var paths))
+            {
+                foreach (var p in paths.EnumerateObject())
+                {
+                    foreach (var op in p.Value.EnumerateObject())
+                    {
+                        var method = op.Name.ToUpperInvariant();
+                        if (method is not ("GET" or "POST" or "PUT" or "DELETE" or "PATCH")) continue;
+                        endpoints.Add(new ApiEndpointRow(method, p.Name, GuessModule(p.Name)));
+                    }
+                }
+            }
+            endpoints = endpoints.OrderBy(e => e.Path).ThenBy(e => e.Method).ToList();
+        }
+        catch (Exception ex)
+        {
+            error = "無法載入 /openapi/v1.json：" + ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task TryGetAsync(string path)
+    {
+        tryBusy = true;
+        tryTargetPath = path;
+        tryResultJson = null;
+        StateHasChanged();
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var client = HttpFactory.CreateClient("AgentApi");
+            using var resp = await client.GetAsync($"{Nav.BaseUri.TrimEnd('/')}{path}");
+            tryStatus = (int)resp.StatusCode;
+            tryResultJson = await resp.Content.ReadAsStringAsync();
+        }
+        catch (Exception ex)
+        {
+            tryStatus = 500;
+            tryResultJson = JsonSerializer.Serialize(new { error = ex.Message });
+        }
+        finally
+        {
+            sw.Stop();
+            tryElapsedMs = sw.ElapsedMilliseconds;
+            tryBusy = false;
+        }
+    }
+
+    private static string GuessModule(string path) => path switch
+    {
+        var p when p.StartsWith("/api/documents") => "F2/F3/F17/F18 文件與抽取",
+        var p when p.StartsWith("/api/ocr") => "F17 OCR 辨識",
+        var p when p.StartsWith("/api/audio") => "F18 會議錄音 STT",
+        var p when p.StartsWith("/api/rag") => "F1/F4/F5/F13 RAG 與 Eval",
+        var p when p.StartsWith("/api/requirements") => "F3/F6 需求庫與衝突",
+        var p when p.StartsWith("/api/versions") => "F19 版本差異",
+        var p when p.StartsWith("/api/agent") => "F7 AI Agent",
+        var p when p.StartsWith("/api/sql") => "F8 Text-to-SQL",
+        var p when p.StartsWith("/api/webhooks") => "F10 n8n Webhook",
+        var p when p.StartsWith("/api/usage") || p == "/health" => "F14 用量監控與健康探針",
+        _ => "系統核心"
+    };
+}

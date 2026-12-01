@@ -1,0 +1,476 @@
+@page "/audio"
+@rendermode InteractiveServer
+@using System.Text.Json
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject DemoDataRepository Repo
+@inject AudioTranscriber Transcriber
+@inject SubtitleExporter Exporter
+@inject RequirementExtractor Extractor
+@inject ConflictDetector Detector
+@inject RequirementStore Store
+@inject IWebHostEnvironment Env
+@inject IConfiguration Config
+@inject IJSRuntime JS
+
+<PageTitle>錄音轉文字與 FFmpeg 長音訊切片 - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">🎙️ 會議錄音轉文字與 FFmpeg 長音訊切片（F18）</h1>
+<p class="text-muted">支援短會議（M05 約 3 分鐘）、長會議（M06 約 30 分鐘、4 位說話者中英混雜）或上傳自己的音檔。超過 6 分鐘時自動啟用 <b>FFmpeg 降碼壓縮 → 靜音停頓點切段 → 平行轉錄 → 時間戳記平移合併</b>。</p>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end mb-3">
+            <div class="col-md-4">
+                <label class="form-label small fw-semibold mb-1">1. 選擇示範錄音</label>
+                <select class="form-select form-select-sm" @bind="selectedDemo" @bind:after="LoadSelectedDemoAsync" disabled="@busy">
+                    <option value="M05">M05・簽核層級調整（約 3 分鐘・短會議）</option>
+                    <option value="M06">M06・技術架構審查（40 分鐘・37 MB・4 人中英混雜・測 FFmpeg 切片）</option>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small fw-semibold mb-1">或上傳自己的音檔（MP3 / WAV / M4A，上限 100MB）</label>
+                <InputFile class="form-control form-control-sm" OnChange="OnUploadAudioAsync" accept=".mp3,.wav,.m4a,.ogg" disabled="@busy" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold mb-1">每段切片長度</label>
+                <select class="form-select form-select-sm" @bind="targetSliceSeconds" disabled="@busy">
+                    <option value="120">2 分鐘</option>
+                    <option value="300">5 分鐘（推薦）</option>
+                    <option value="600">10 分鐘</option>
+                </select>
+            </div>
+            <div class="col-md-2 text-md-end">
+                <button class="btn btn-primary w-100 btn-sm py-2" @onclick="RunTranscribeAsync" disabled="@(busy || currentBytes is null)">
+                    @if (transcribeBusy)
+                    {
+                        <span class="spinner-border spinner-border-sm me-1"></span><span>@progressText</span>
+                    }
+                    else
+                    {
+                        <span>▶ 開始轉文字</span>
+                    }
+                </button>
+            </div>
+        </div>
+
+        <div class="mb-2">
+            <audio id="m05Player" controls preload="metadata" src="@audioSrc" class="w-100"></audio>
+        </div>
+
+        <div class="row g-2 small">
+            <div class="col-lg-6">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="vocabCheck" @bind="useVocabularyHints" disabled="@busy" />
+                    <label class="form-check-label" for="vocabCheck">
+                        <b>帶入熱詞表（來自 <code>appsettings.json</code>）：</b>成員 @Repo.ProjectMembers.Count 位 ＋ 術語 @Transcriber.ConfiguredGlossaryTerms.Count 個
+                    </label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="forceSliceCheck" @bind="forceSlice" disabled="@busy" />
+                    <label class="form-check-label" for="forceSliceCheck">
+                        <b>強制啟用 FFmpeg 切片：</b>即使音檔短於 6 分鐘（如 M05）也走壓縮與靜音點切分流程
+                    </label>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <input class="form-control form-control-sm" placeholder="可臨時補充自訂術語（例如：OutSystems, Kafka, OAuth2）…" @bind="customHints" disabled="@busy" />
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger"><b>發生錯誤：</b>@error</div>
+}
+
+@if (liveSlices.Count > 0 && result is null)
+{
+    <div class="alert alert-info py-2 small">
+        ⚡ FFmpeg 切片平行轉錄進行中：已完成 <b>@liveSlices.Count / @liveSliceTotal</b> 段（@string.Join("、", liveSlices.OrderBy(s => s.Index).Select(s => $"#{s.Index} {s.StartDisplay}–{s.EndDisplay}"))）
+    </div>
+}
+
+@if (result is not null)
+{
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <span class="badge text-bg-secondary">🧠 @result.Model</span>
+        <span class="badge text-bg-secondary">⏱ 總耗時 @result.Elapsed.TotalSeconds.ToString("0.0") 秒</span>
+        <span class="badge text-bg-secondary">🗣️ 共 @result.Segments.Count 段發言</span>
+        <span class="badge text-bg-secondary">📥 @(result.InputTokens?.ToString("N0") ?? "?") / 📤 @(result.OutputTokens?.ToString("N0") ?? "?") tokens</span>
+        @if (result.Cer is not null)
+        {
+            var cerClass = result.Cer <= 0.10 ? "text-bg-success" : result.Cer <= 0.20 ? "text-bg-warning" : "text-bg-danger";
+            <span class="badge @cerClass">CER 字元錯誤率 @result.Cer.Value.ToString("P1")（差 @result.EditDistance / @result.ReferenceLength 字）</span>
+        }
+    </div>
+
+    @if (result.SlicePlan is { } plan)
+    {
+        <div class="card mb-3 border-success">
+            <div class="card-header bg-success-subtle">✂️ FFmpeg 長音訊壓縮與靜音點切片報告</div>
+            <div class="card-body">
+                <div class="row text-center mb-3">
+                    <div class="col-6 col-md-3">
+                        <div class="metric">@plan.TotalDurationDisplay</div>
+                        <div class="small text-muted">音訊總長度</div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="metric text-success">-@plan.CompressionSavingsRatio.ToString("P0")</div>
+                        <div class="small text-muted">@FmtMb(plan.OriginalBytes) → @FmtMb(plan.CompressedBytes)（單聲道 16kHz 32kbps）</div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="metric">@plan.SilencePointsDetected</div>
+                        <div class="small text-muted">silencedetect 偵測到的自然停頓點</div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="metric">@plan.Slices.Count 段</div>
+                        <div class="small text-muted">FFmpeg 處理僅 @plan.FfmpegElapsed.TotalSeconds.ToString("0.0") 秒</div>
+                    </div>
+                </div>
+
+                <table class="table table-sm small mb-0">
+                    <thead><tr><th>切片</th><th>原錄音時間區間（已平移校正）</th><th>檔案大小</th><th>切點策略</th><th>轉出句數</th><th>耗時</th><th>狀態</th></tr></thead>
+                    <tbody>
+                        @foreach (var s in plan.Slices)
+                        {
+                            <tr class="@(s.Error is not null ? "table-danger" : "")">
+                                <td class="fw-semibold">#@s.Index</td>
+                                <td class="font-monospace">@s.StartDisplay – @s.EndDisplay</td>
+                                <td>@FmtMb(s.SizeBytes)</td>
+                                <td>@s.CutReason</td>
+                                <td>@s.SegmentCount 句</td>
+                                <td>@s.Elapsed.TotalSeconds.ToString("0.0") 秒</td>
+                                <td>@(s.Error is null ? "✅ 成功" : $"❌ {s.Error}")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span>✍️ 步驟 2：合併後的完整逐字稿（點時間跳播 ＋ 說話者批次修正）</span>
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+                <button class="btn btn-sm btn-outline-primary" @onclick="ExportSrtAsync" disabled="@busy">📥 下載字幕 (.srt)</button>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="ExportMarkdownAsync" disabled="@busy">📝 下載逐字稿 (.md)</button>
+                <button class="btn btn-sm btn-primary" @onclick="ExportAudioAndSrtZipAsync" disabled="@(busy || currentBytes is null)" title="內含同名的音檔 + .srt + .md，用 VLC/PotPlayer 打開音檔會自動掛載字幕">📦 下載 Audio + SRT (.zip)</button>
+            </div>
+        </div>
+        <div class="card-body">
+            @if (speakerRenameMap.Count > 0)
+            {
+                <div class="p-2 mb-3 bg-light border rounded">
+                    <div class="small fw-semibold mb-2">🎭 說話者名稱批次修正：</div>
+                    <div class="d-flex flex-wrap gap-2 align-items-center">
+                        @foreach (var orig in speakerRenameMap.Keys.ToList())
+                        {
+                            <div class="input-group input-group-sm" style="width: 220px;">
+                                <span class="input-group-text">@orig →</span>
+                                <input class="form-control" value="@speakerRenameMap[orig]" @onchange="e => speakerRenameMap[orig] = e.Value?.ToString() ?? orig" />
+                            </div>
+                        }
+                        <button class="btn btn-sm btn-outline-primary" @onclick="ApplySpeakerRenames">套用改名</button>
+                    </div>
+                </div>
+            }
+
+            <div style="max-height: 55vh; overflow: auto;">
+                <table class="table table-sm align-middle mb-0 small">
+                    <thead><tr><th style="width: 95px">時間</th><th style="width: 120px">說話者</th><th>發言內容（可直接修改）</th></tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < result.Segments.Count; i++)
+                        {
+                            var idx = i;
+                            var seg = result.Segments[idx];
+                            <tr class="@(activeSegmentIndex == idx ? "table-warning" : "")">
+                                <td class="text-nowrap">
+                                    <button class="btn btn-sm btn-outline-secondary py-0 px-2 font-monospace" @onclick="() => SeekToAsync(idx)">
+                                        ▶ @seg.Start
+                                    </button>
+                                </td>
+                                <td><input class="form-control form-control-sm" @bind="seg.Speaker" /></td>
+                                <td><input class="form-control form-control-sm" @bind="seg.Text" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 align-items-center mt-3 pt-2 border-top">
+                <button class="btn btn-success" @onclick="RunExtractAndDetectAsync" disabled="@busy">
+                    @if (extractBusy)
+                    {
+                        <span class="spinner-border spinner-border-sm me-1"></span><span>萃取需求與偵測衝突中…</span>
+                    }
+                    else
+                    {
+                        <span>▶ 步驟 3：用這份逐字稿執行需求萃取＋衝突偵測</span>
+                    }
+                </button>
+                <span class="small text-muted">
+                    目前需求庫已有 <b>@Store.Requirements.Count</b> 條需求（若為 0，會自動先載入 M01+M02 基準需求）。
+                </span>
+            </div>
+        </div>
+    </div>
+}
+
+@if (extractRun is not null)
+{
+    var ev = extractRun.Evaluation;
+    <div class="card mb-3 border-primary">
+        <div class="card-header bg-primary-subtle">📋 步驟 3 結果：從真實錄音逐字稿萃取出的需求與衝突偵測</div>
+        <div class="card-body">
+            @if (ev.ExpectedIds.Count > 0)
+            {
+                <div class="row text-center mb-3 pb-2 border-bottom">
+                    <div class="col"><div class="metric">@ev.Recall.ToString("P0")</div><div class="small text-muted">召回率（標準答案 @ev.ExpectedIds.Count 條，找到 @ev.MatchedIds.Count 條）</div></div>
+                    <div class="col"><div class="metric">@ev.Precision.ToString("P0")</div><div class="small text-muted">精確率（萃取 @ev.Extracted 條，對中 @ev.CorrectExtracted 條）</div></div>
+                </div>
+            }
+
+            <h3 class="h6">📌 會議摘要</h3>
+            <ul>
+                @foreach (var s in extractRun.Result.Summary)
+                {
+                    <li>@s</li>
+                }
+            </ul>
+
+            <h3 class="h6">🔀 候選需求與 F6 衝突偵測（@detected.Count）</h3>
+            <table class="table table-sm small align-top mb-0">
+                <thead><tr><th>需求</th><th>提出者</th><th>F6 偵測結果</th><th>判斷理由</th></tr></thead>
+                <tbody>
+                    @foreach (var d in detected)
+                    {
+                        var rel = d.Judgment.Relation.ToLowerInvariant();
+                        <tr class="@(rel == "conflict" ? "table-warning" : rel == "duplicate" ? "table-info" : "")">
+                            <td><b>@d.Candidate.Title</b><div class="text-muted">@d.Candidate.Description</div></td>
+                            <td class="text-nowrap">@(string.IsNullOrWhiteSpace(d.Candidate.Proposer) ? "會議決議" : d.Candidate.Proposer)</td>
+                            <td class="text-nowrap">
+                                @if (rel == "conflict")
+                                {
+                                    <span class="badge text-bg-warning">🔀 衝突 @d.Judgment.MatchedRequirementId</span>
+                                }
+                                else if (rel == "duplicate")
+                                {
+                                    <span class="badge text-bg-info">👯 重複 @d.Judgment.MatchedRequirementId</span>
+                                }
+                                else
+                                {
+                                    <span class="badge text-bg-light border">🆕 新需求</span>
+                                }
+                            </td>
+                            <td>@d.Judgment.Reason</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private string selectedDemo = "M06";
+    private string currentId = "M06";
+    private string currentTitle = "";
+    private string currentDate = "";
+    private string currentMediaType = "audio/mpeg";
+    private string currentExt = ".mp3";
+    private string audioSrc = "";
+    private byte[]? currentBytes;
+    private string? goldenSpeechOnly;
+
+    private int targetSliceSeconds = 300;
+    private bool useVocabularyHints = true;
+    private bool forceSlice = false;
+    private string customHints = "";
+    private bool transcribeBusy;
+    private bool extractBusy;
+    private bool busy => transcribeBusy || extractBusy;
+    private string progressText = "轉錄中…";
+    private string? error;
+
+    private List<AudioSliceDetail> liveSlices = [];
+    private int liveSliceTotal;
+    private TranscriptionResult? result;
+    private Dictionary<string, string> speakerRenameMap = [];
+    private int activeSegmentIndex = -1;
+    private ExtractionRun? extractRun;
+    private IReadOnlyList<DetectedCandidate> detected = [];
+
+    protected override Task OnInitializedAsync() => LoadSelectedDemoAsync();
+
+    private async Task LoadSelectedDemoAsync()
+    {
+        ResetOutputs();
+        if (selectedDemo == "M05")
+        {
+            var doc = Repo.Get("M05");
+            currentId = doc.Id;
+            currentTitle = $"{doc.Id}・{doc.Title}";
+            currentDate = doc.Date;
+            currentMediaType = doc.MediaType;
+            currentExt = ".mp3";
+            audioSrc = "/api/documents/M05/file";
+            currentBytes = await File.ReadAllBytesAsync(doc.InputPath);
+            goldenSpeechOnly = AudioTranscriber.ExtractGoldenSpeechOnly(doc.Text);
+            return;
+        }
+
+        // M06：30 分鐘長會議示範錄音
+        var root = Path.GetFullPath(Path.Combine(Env.ContentRootPath, Config["DemoData:Path"] ?? "../../demo-data"));
+        var mp3Path = Path.Combine(root, "meetings", "M06_2026-04-16_tech-review-30min.mp3");
+        var metaPath = Path.Combine(root, "source", "M06_long_audio_golden.json");
+        if (!File.Exists(mp3Path))
+        {
+            error = "找不到 M06 長錄音檔，請先執行 demo-data/tools/make_long_audio.py";
+            return;
+        }
+        currentId = "M06";
+        currentTitle = "M06・技術架構審查（約 30 分鐘・4 人中英混雜）";
+        currentDate = "2026-04-16";
+        currentMediaType = "audio/mpeg";
+        currentExt = ".mp3";
+        audioSrc = "/api/audio/m06";
+        currentBytes = await File.ReadAllBytesAsync(mp3Path);
+        if (File.Exists(metaPath))
+        {
+            using var j = JsonDocument.Parse(await File.ReadAllTextAsync(metaPath));
+            goldenSpeechOnly = string.Join("", j.RootElement.GetProperty("segments").EnumerateArray().Select(s => s.GetProperty("text").GetString()));
+        }
+    }
+
+    private async Task OnUploadAudioAsync(InputFileChangeEventArgs e)
+    {
+        ResetOutputs();
+        try
+        {
+            var file = e.File;
+            using var ms = new MemoryStream();
+            await file.OpenReadStream(maxAllowedSize: 100 * 1024 * 1024).CopyToAsync(ms);
+            currentBytes = ms.ToArray();
+            currentId = "UPLOAD_AUDIO";
+            currentTitle = file.Name;
+            currentDate = DateTime.Today.ToString("yyyy-MM-dd");
+            currentExt = Path.GetExtension(file.Name);
+            if (string.IsNullOrWhiteSpace(currentExt)) currentExt = ".mp3";
+            currentMediaType = string.IsNullOrWhiteSpace(file.ContentType) ? "audio/mpeg" : file.ContentType;
+            audioSrc = $"data:{currentMediaType};base64,{Convert.ToBase64String(currentBytes)}";
+            goldenSpeechOnly = null;
+        }
+        catch (Exception ex) { error = "讀取音檔失敗：" + ex.Message; }
+    }
+
+    private async Task RunTranscribeAsync()
+    {
+        if (currentBytes is null) return;
+        transcribeBusy = true; error = null; result = null; extractRun = null; detected = [];
+        liveSlices.Clear(); liveSliceTotal = 0; progressText = "FFmpeg 分析與切片中…";
+        StateHasChanged();
+
+        try
+        {
+            result = await Transcriber.TranscribeLongAwareAsync(
+                currentBytes, currentMediaType, currentExt,
+                useVocabularyHints, customHints, goldenSpeechOnly,
+                forceSlice, targetSliceSeconds,
+                onSliceCompleted: (done, total, detail) =>
+                {
+                    lock (liveSlices)
+                    {
+                        liveSlices.Add(detail);
+                        liveSliceTotal = total;
+                        progressText = $"轉錄中 {done}/{total} 段…";
+                    }
+                    _ = InvokeAsync(StateHasChanged);
+                });
+
+            speakerRenameMap = result.Segments
+                .Select(s => s.Speaker)
+                .Distinct()
+                .ToDictionary(s => s, s => s);
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { transcribeBusy = false; }
+    }
+
+    private void ApplySpeakerRenames()
+    {
+        if (result is null) return;
+        foreach (var seg in result.Segments)
+            if (speakerRenameMap.TryGetValue(seg.Speaker, out var renamed) && !string.IsNullOrWhiteSpace(renamed))
+                seg.Speaker = renamed.Trim();
+        speakerRenameMap = result.Segments.Select(s => s.Speaker).Distinct().ToDictionary(s => s, s => s);
+    }
+
+    private async Task SeekToAsync(int idx)
+    {
+        if (result is null) return;
+        activeSegmentIndex = idx;
+        await JS.InvokeVoidAsync("seekAudio", "m05Player", result.Segments[idx].StartSeconds);
+    }
+
+    private string ExportBaseName => $"{currentId}_{currentDate}";
+
+    private async Task ExportSrtAsync()
+    {
+        if (result is null) return;
+        var bytes = SubtitleExporter.WithUtf8Bom(SubtitleExporter.ToSrt(result.Segments, includeSpeaker: true));
+        var token = Exporter.RegisterDownload($"{ExportBaseName}.srt", "application/x-subrip; charset=utf-8", bytes);
+        await JS.InvokeVoidAsync("triggerDownload", $"/api/audio/export/{token}");
+    }
+
+    private async Task ExportMarkdownAsync()
+    {
+        if (result is null) return;
+        var bytes = SubtitleExporter.WithUtf8Bom(SubtitleExporter.ToMarkdown(currentTitle, currentDate, result.Segments));
+        var token = Exporter.RegisterDownload($"{ExportBaseName}_transcript.md", "text/markdown; charset=utf-8", bytes);
+        await JS.InvokeVoidAsync("triggerDownload", $"/api/audio/export/{token}");
+    }
+
+    private async Task ExportAudioAndSrtZipAsync()
+    {
+        if (result is null || currentBytes is null) return;
+        var zipBytes = SubtitleExporter.BuildAudioAndSrtZip(
+            ExportBaseName, currentTitle, currentDate, currentBytes, currentExt, result.Segments, includeSpeaker: true);
+        var token = Exporter.RegisterDownload($"{ExportBaseName}_audio_and_srt.zip", "application/zip", zipBytes);
+        await JS.InvokeVoidAsync("triggerDownload", $"/api/audio/export/{token}");
+    }
+
+    private async Task RunExtractAndDetectAsync()
+    {
+        if (result is null) return;
+        extractBusy = true; error = null; extractRun = null; detected = [];
+        try
+        {
+            if (Store.Requirements.Count == 0)
+                await Store.SeedFromBaselineAsync(["M01", "M02"]);
+
+            var transcriptText = AudioTranscriber.FormatSegments(result.Segments);
+            var doc = new DemoDocument(currentId, currentTitle, currentDate, "audio", transcriptText, null, "", currentMediaType);
+            extractRun = await Extractor.ExtractFromDocumentAsync(doc);
+            detected = await Detector.DetectAsync(extractRun.Result.Requirements, currentId);
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { extractBusy = false; }
+    }
+
+    private void ResetOutputs()
+    {
+        error = null;
+        result = null;
+        liveSlices.Clear();
+        liveSliceTotal = 0;
+        speakerRenameMap = [];
+        activeSegmentIndex = -1;
+        extractRun = null;
+        detected = [];
+    }
+
+    private static string FmtMb(long bytes) => $"{bytes / (1024.0 * 1024.0):0.00} MB";
+}

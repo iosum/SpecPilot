@@ -1,0 +1,75 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <ResourcePreloader />
+    <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["SpecPilot.Web.styles.css"]" />
+    <ImportMap />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <HeadOutlet />
+</head>
+
+<body>
+    <Routes />
+    <ReconnectModal />
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    <script>
+        window.seekAudio = (id, seconds) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.currentTime = seconds;
+            el.play().catch(() => {});
+        };
+        window.triggerDownload = (url) => {
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = '';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        };
+        window.applySidebarState = () => {
+            const saved = localStorage.getItem('specpilot_sidebar');
+            const isNotebook = window.innerWidth <= 1280;
+            const collapsed = saved ? saved === 'collapsed' : isNotebook;
+            document.body.classList.toggle('sidebar-collapsed', collapsed);
+            document.body.classList.remove('sidebar-drawer-open');
+        };
+        window.toggleSidebar = () => {
+            if (window.innerWidth <= 992) {
+                document.body.classList.toggle('sidebar-drawer-open');
+                return;
+            }
+            const nextCollapsed = !document.body.classList.contains('sidebar-collapsed');
+            document.body.classList.toggle('sidebar-collapsed', nextCollapsed);
+            localStorage.setItem('specpilot_sidebar', nextCollapsed ? 'collapsed' : 'expanded');
+        };
+        window.closeSidebar = () => {
+            if (window.innerWidth <= 992) {
+                document.body.classList.remove('sidebar-drawer-open');
+            } else {
+                document.body.classList.add('sidebar-collapsed');
+                localStorage.setItem('specpilot_sidebar', 'collapsed');
+            }
+        };
+        window.onNavItemClick = () => {
+            if (window.innerWidth <= 992) {
+                document.body.classList.remove('sidebar-drawer-open');
+            } else if (window.innerWidth <= 1280 && localStorage.getItem('specpilot_sidebar') !== 'expanded') {
+                document.body.classList.add('sidebar-collapsed');
+            }
+        };
+        window.applySidebarState();
+        document.addEventListener('DOMContentLoaded', window.applySidebarState);
+        if (window.Blazor) {
+            Blazor.addEventListener('enhancedload', window.applySidebarState);
+        }
+    </script>
+</body>
+
+</html>

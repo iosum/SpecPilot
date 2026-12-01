@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+.git/
+.github/
+.vs/
+.vscode/
+src/SpecPilot.Web/App_Data/*.json
+src/SpecPilot.Web/App_Data/*.db
+src/SpecPilot.Web/App_Data/*.db-*
+tests/
+*.user
+*.suo

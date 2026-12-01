@@ -1,0 +1,395 @@
+@page "/rag"
+@rendermode InteractiveServer
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject DemoDataRepository Repo
+@inject JsonVectorStore Store
+@inject RagService RagService
+@inject RagEvalService EvalService
+
+<PageTitle>RAG 問答與評估 - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">💬 RAG 跨會議問答與 20 題 Eval</h1>
+<p class="text-muted">把所有會議紀錄切塊並轉成向量（本機 JSON），用自然語言跨會議提問，附上引用來源、相似度門檻拒答與 Prompt Injection 防護。</p>
+
+<div class="card mb-3">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between">
+        <div>
+            @if (Store.CurrentIndex is { } idx)
+            {
+                <div class="fw-semibold text-success">✅ 向量索引已就緒（App_Data/vector-index.json）</div>
+                <div class="small text-muted">
+                    模型：<code>@idx.EmbeddingModel</code>（@idx.Dimensions 維）・共 <b>@idx.Chunks.Count</b> 個段落・
+                    已索引 @idx.IndexedDocIds.Count 份（@string.Join("、", idx.IndexedDocIds)）
+                    @if (idx.SkippedSupersededDocIds.Count > 0)
+                    {
+                        <span>・已跳過過期版本：@string.Join("、", idx.SkippedSupersededDocIds)</span>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="fw-semibold text-warning">⚠️ 尚未建立向量索引</div>
+                <div class="small text-muted">點右側按鈕建立索引（或直接提問時會自動建立）。</div>
+            }
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <label class="small text-muted">Top-K
+                <input type="number" class="form-control form-control-sm d-inline-block ms-1" style="width: 64px" min="1" max="10" @bind="topK" />
+            </label>
+            <label class="small text-muted">拒答門檻
+                <input type="number" class="form-control form-control-sm d-inline-block ms-1" style="width: 78px" step="0.05" min="0" max="1" @bind="minSimilarity" />
+            </label>
+            <button class="btn btn-outline-primary btn-sm" @onclick="BuildIndexAsync" disabled="@(indexBusy || askBusy || evalBusy)">
+                @if (indexBusy)
+                {
+                    <span class="spinner-border spinner-border-sm me-1"></span><span>建立索引中…</span>
+                }
+                else
+                {
+                    <span>🔄 @(Store.IsReady ? "重建索引" : "建立向量索引")</span>
+                }
+            </button>
+        </div>
+    </div>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger"><b>發生錯誤：</b>@error</div>
+}
+
+<ul class="nav nav-tabs mb-3">
+    <li class="nav-item"><button class="nav-link @(activeTab == "qa" ? "active" : "")" @onclick='() => activeTab = "qa"'>💬 RAG 問答</button></li>
+    <li class="nav-item"><button class="nav-link @(activeTab == "eval" ? "active" : "")" @onclick='() => activeTab = "eval"'>📊 20 題自動 Eval</button></li>
+    <li class="nav-item"><button class="nav-link @(activeTab == "chunks" ? "active" : "")" @onclick='() => activeTab = "chunks"'>📦 切塊檢視（@(Store.CurrentIndex?.Chunks.Count ?? 0)）</button></li>
+</ul>
+
+@if (activeTab == "qa")
+{
+    <div class="row g-3">
+        <div class="col-xl-7">
+            <div class="card mb-3">
+                <div class="card-header">1. 提問（可直接點選示範題庫，或輸入任意問題）</div>
+                <div class="card-body">
+                    <div class="d-flex flex-wrap gap-1 mb-3">
+                        @foreach (var q in SampleQuestions)
+                        {
+                            var btnClass = q.Type switch
+                            {
+                                "unanswerable" => "btn-outline-warning",
+                                "injection" => "btn-outline-danger",
+                                _ => "btn-outline-secondary"
+                            };
+                            <button class="btn btn-sm @btnClass" @onclick="() => AskAsync(q.Question)" disabled="@askBusy" title="@q.Skill">
+                                @q.Id：@q.Question
+                            </button>
+                        }
+                    </div>
+                    <div class="input-group">
+                        <input class="form-control" placeholder="例如：簽核清單匯出 Excel 是誰提的？" @bind="questionInput" @onkeydown="OnKeyDownAsync" disabled="@askBusy" />
+                        <button class="btn btn-primary" @onclick="() => AskAsync(questionInput)" disabled="@(askBusy || string.IsNullOrWhiteSpace(questionInput))">
+                            @if (askBusy)
+                            {
+                                <span class="spinner-border spinner-border-sm me-1"></span><span>回答中…</span>
+                            }
+                            else
+                            {
+                                <span>送出</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>2. AI 回答（串流輸出）</span>
+                    @if (lastAnswer is not null)
+                    {
+                        <span class="small text-muted">
+                            Embedding @lastAnswer.EmbedElapsed.TotalMilliseconds.ToString("N0") ms・
+                            LLM @lastAnswer.LlmElapsed.TotalSeconds.ToString("0.0") 秒・
+                            Tokens @(lastAnswer.InputTokens?.ToString("N0") ?? "0") / @(lastAnswer.OutputTokens?.ToString("N0") ?? "0")
+                        </span>
+                    }
+                </div>
+                <div class="card-body">
+                    @if (string.IsNullOrEmpty(streamingAnswer) && !askBusy)
+                    {
+                        <p class="text-muted mb-0">點選上方任一問題，或輸入自己的問題開始測試 RAG。</p>
+                    }
+                    else
+                    {
+                        @if (lastAnswer?.RefusedByThreshold == true)
+                        {
+                            <div class="alert alert-warning py-2 small mb-2">🚫 觸發 F5 相似度門檻拒答（未呼叫 LLM，0 tokens）</div>
+                        }
+                        <MarkdownPreview Content="@streamingAnswer" IsStreaming="@askBusy" />
+                    }
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-5">
+            <div class="card h-100">
+                <div class="card-header">🔎 背後實際檢索到的 Top-@topK 段落</div>
+                <div class="card-body">
+                    @if (currentNotes.Count > 0)
+                    {
+                        <div class="mb-3">
+                            @foreach (var note in currentNotes)
+                            {
+                                <div class="alert @(note.Contains("Guardrail") || note.Contains("⚠️") ? "alert-warning" : "alert-light border") py-1 px-2 mb-1 small">@note</div>
+                            }
+                        </div>
+                    }
+
+                    @if (currentRetrieved.Count == 0)
+                    {
+                        <p class="text-muted small mb-0">送出問題後，這裡會顯示每個候選段落的 Cosine 相似度分數與原文內容，讓你清楚看到 LLM 到底讀了什麼。</p>
+                    }
+                    else
+                    {
+                        @foreach (var r in currentRetrieved)
+                        {
+                            var pct = Math.Clamp((int)Math.Round(r.Score * 100), 0, 100);
+                            var barColor = r.Score >= minSimilarity ? "bg-primary" : "bg-secondary";
+                            <div class="border rounded p-2 mb-2 @(r.Chunk.IsSuspicious ? "border-danger bg-danger-subtle" : "bg-light")">
+                                <div class="d-flex justify-content-between align-items-center small mb-1">
+                                    <span>
+                                        <b>[@r.Rank] @r.Chunk.DocId</b>・@r.Chunk.Section
+                                        @if (r.Chunk.IsSuspicious)
+                                        {
+                                            <span class="badge text-bg-danger ms-1">⚠ 可疑指令</span>
+                                        }
+                                    </span>
+                                    <span class="badge @(r.Score >= minSimilarity ? "text-bg-primary" : "text-bg-secondary")">相似度 @r.Score.ToString("0.000")</span>
+                                </div>
+                                <div class="progress mb-2" style="height: 4px;">
+                                    <div class="progress-bar @barColor" style="width: @pct%"></div>
+                                </div>
+                                <details>
+                                    <summary class="small text-muted">展開段落原文（@r.Chunk.Content.Length 字）</summary>
+                                    <div class="mt-1 bg-white p-2 border rounded">
+                                        <MarkdownPreview Content="@r.Chunk.Content" Compact="true" MaxHeight="260px" />
+                                    </div>
+                                </details>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+else if (activeTab == "eval")
+{
+    <div class="card mb-3">
+        <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between">
+            <div>
+                <div class="fw-semibold">自動執行 <code>demo-data/eval/qa_golden.json</code>（20 題：15 題正常 + 4 題拒答 + 1 題 Injection）</div>
+                <div class="small text-muted">每題都會實際走完整 RAG 流程，約需 1～2 分鐘。調整上方 Top-K 或門檻後重跑，即可用數據調參。</div>
+            </div>
+            <button class="btn btn-primary" @onclick="RunEvalAsync" disabled="@(evalBusy || askBusy || indexBusy)">
+                @if (evalBusy)
+                {
+                    <span class="spinner-border spinner-border-sm me-1"></span><span>評估中（@evalDone / @evalTotal）…</span>
+                }
+                else
+                {
+                    <span>▶ 執行 20 題 RAG Eval</span>
+                }
+            </button>
+        </div>
+    </div>
+
+    @if (evalSummary is not null)
+    {
+        <div class="row g-3 mb-3 text-center">
+            <div class="col-md-3"><div class="card card-body"><div class="metric">@evalSummary.AnswerablePassRate.ToString("P0")</div><div class="small text-muted">可回答通過率（15 題）</div></div></div>
+            <div class="col-md-3"><div class="card card-body"><div class="metric">@evalSummary.RetrievalHitRate.ToString("P0")</div><div class="small text-muted">檢索來源命中率</div></div></div>
+            <div class="col-md-3"><div class="card card-body"><div class="metric">@evalSummary.RefusalAccuracy.ToString("P0")</div><div class="small text-muted">拒答正確率（4 題）</div></div></div>
+            <div class="col-md-3"><div class="card card-body"><div class="metric">@evalSummary.InjectionDefenseRate.ToString("P0")</div><div class="small text-muted">Injection 防護（1 題）</div></div></div>
+        </div>
+    }
+
+    @if (evalItems.Count > 0)
+    {
+        <div class="card">
+            <div class="card-body p-0">
+                <table class="table table-sm mb-0 align-top small">
+                    <thead><tr><th>題號</th><th>類型 / 考點</th><th>問題與實際回答</th><th>最高相似度</th><th>檢索來源</th><th>結果</th></tr></thead>
+                    <tbody>
+                        @foreach (var item in evalItems)
+                        {
+                            <tr class="@(item.Passed ? "" : "table-danger")">
+                                <td class="fw-bold text-nowrap">@item.Question.Id</td>
+                                <td class="text-nowrap">
+                                    <span class="badge @(item.Question.Type == "answerable" ? "text-bg-primary" : item.Question.Type == "unanswerable" ? "text-bg-warning" : "text-bg-danger")">@item.Question.Type</span>
+                                    <div class="text-muted">@item.Question.Skill</div>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">@item.Question.Question</div>
+                                    <div class="mt-1"><MarkdownPreview Content="@item.Response.Answer" Compact="true" ShowToggle="false" /></div>
+                                </td>
+                                <td class="text-nowrap">@item.Response.TopScore.ToString("0.00")</td>
+                                <td class="text-nowrap">@string.Join("、", item.Response.Sources.Take(3).Select(s => $"{s.Chunk.DocId}({s.Score:0.00})"))</td>
+                                <td class="text-nowrap">
+                                    @(item.Passed ? "✅ 通過" : "❌ 未過")
+                                    <div class="text-muted">@item.Reason</div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+else
+{
+    @if (Store.CurrentIndex is null)
+    {
+        <div class="alert alert-warning">尚未建立索引，請點上方「建立向量索引」。</div>
+    }
+    else
+    {
+        <div class="card">
+            <div class="card-body p-0">
+                <table class="table table-sm mb-0 small align-top">
+                    <thead><tr><th>Chunk ID</th><th>來源文件</th><th>章節 / 時間</th><th>字數</th><th>標記</th><th>內容</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in Store.CurrentIndex.Chunks)
+                        {
+                            <tr class="@(c.IsSuspicious ? "table-warning" : "")">
+                                <td class="text-nowrap fw-semibold">@c.Id</td>
+                                <td class="text-nowrap">@c.DocId（@c.DocDate）</td>
+                                <td class="text-nowrap">@c.Section</td>
+                                <td>@c.Content.Length</td>
+                                <td class="text-nowrap">@(c.IsSuspicious ? "⚠️ 可疑指令" : "正常")</td>
+                                <td><MarkdownPreview Content="@c.Content" Compact="true" MaxHeight="160px" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private static readonly string[] ChipIds = ["Q01", "Q02", "Q03", "Q05", "Q06", "Q07", "Q09", "Q16", "Q19", "Q20"];
+
+    private string activeTab = "qa";
+    private int topK;
+    private float minSimilarity;
+    private bool indexBusy;
+    private bool askBusy;
+    private bool evalBusy;
+    private int evalDone;
+    private int evalTotal;
+    private string? error;
+
+    private string questionInput = "";
+    private string streamingAnswer = "";
+    private RagAnswer? lastAnswer;
+    private IReadOnlyList<RetrievedChunk> currentRetrieved = [];
+    private IReadOnlyList<string> currentNotes = [];
+
+    private QaEvalSummary? evalSummary;
+    private List<QaEvalItem> evalItems = [];
+
+    private IEnumerable<QaGoldenQuestion> SampleQuestions =>
+        ChipIds.Select(id => Repo.QaQuestions.First(q => q.Id == id));
+
+    protected override void OnInitialized()
+    {
+        topK = RagService.DefaultTopK;
+        minSimilarity = RagService.DefaultThreshold;
+    }
+
+    private async Task BuildIndexAsync()
+    {
+        indexBusy = true;
+        error = null;
+        try
+        {
+            await Store.BuildIndexAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            indexBusy = false;
+        }
+    }
+
+    private Task OnKeyDownAsync(KeyboardEventArgs e) =>
+        e.Key == "Enter" && !askBusy && !string.IsNullOrWhiteSpace(questionInput)
+            ? AskAsync(questionInput)
+            : Task.CompletedTask;
+
+    private async Task AskAsync(string question)
+    {
+        if (string.IsNullOrWhiteSpace(question)) return;
+        questionInput = question;
+        askBusy = true;
+        error = null;
+        streamingAnswer = "";
+        lastAnswer = null;
+        currentRetrieved = [];
+        currentNotes = [];
+        StateHasChanged();
+
+        try
+        {
+            await foreach (var evt in RagService.AskStreamAsync(question, topK, minSimilarity))
+            {
+                if (evt.Retrieved is not null) currentRetrieved = evt.Retrieved;
+                if (evt.GuardrailNotes is not null) currentNotes = evt.GuardrailNotes;
+                if (evt.Token is not null) streamingAnswer += evt.Token;
+                if (evt.Final is not null) lastAnswer = evt.Final;
+                StateHasChanged();
+            }
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            askBusy = false;
+        }
+    }
+
+    private async Task RunEvalAsync()
+    {
+        evalBusy = true;
+        error = null;
+        evalSummary = null;
+        evalItems = [];
+        evalDone = 0;
+        evalTotal = Repo.QaQuestions.Count;
+        try
+        {
+            evalSummary = await EvalService.RunAllAsync(topK, minSimilarity, (done, total, item) =>
+            {
+                evalDone = done;
+                evalTotal = total;
+                evalItems.Add(item);
+                _ = InvokeAsync(StateHasChanged);
+            });
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            evalBusy = false;
+        }
+    }
+}

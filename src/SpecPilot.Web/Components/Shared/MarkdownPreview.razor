@@ -1,0 +1,59 @@
+@using SpecPilot.Web.Services
+
+<div class="preview-wrapper">
+    @if (ShowToggle || !string.IsNullOrWhiteSpace(Title))
+    {
+        <div class="preview-toolbar">
+            <span class="small fw-semibold text-muted">@Title</span>
+            @if (ShowToggle)
+            {
+                <div class="btn-group btn-group-sm" role="group" aria-label="檢視模式切換">
+                    <button type="button" class="btn @(showPreview ? "btn-primary" : "btn-outline-secondary") py-0 px-2" @onclick="() => showPreview = true">
+                        ✨ 預覽
+                    </button>
+                    <button type="button" class="btn @(!showPreview ? "btn-primary" : "btn-outline-secondary") py-0 px-2" @onclick="() => showPreview = false">
+                        📄 原始碼
+                    </button>
+                </div>
+            }
+        </div>
+    }
+
+    @if (string.IsNullOrWhiteSpace(Content))
+    {
+        <div class="text-muted small">（無內容）</div>
+    }
+    else if (showPreview)
+    {
+        <div class="md-preview @(Compact ? "md-preview-compact" : "")" style="@StyleAttr">
+            @((MarkupString)MarkdownRenderer.ToSafeHtml(Content))
+            @if (IsStreaming)
+            {
+                <span class="text-primary fw-bold"> ▍</span>
+            }
+        </div>
+    }
+    else
+    {
+        <pre class="source-text border rounded p-2 bg-light" style="@StyleAttr">@Content@(IsStreaming ? " ▍" : "")</pre>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Content { get; set; }
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public bool DefaultPreview { get; set; } = true;
+    [Parameter] public bool ShowToggle { get; set; } = true;
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool IsStreaming { get; set; }
+    [Parameter] public string? MaxHeight { get; set; }
+
+    private bool showPreview;
+
+    private string? StyleAttr => string.IsNullOrWhiteSpace(MaxHeight) ? null : $"max-height: {MaxHeight}; overflow: auto;";
+
+    protected override void OnInitialized()
+    {
+        showPreview = DefaultPreview;
+    }
+}

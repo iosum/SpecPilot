@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpecPilot — 可點擊原型</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--line:#e3e6eb;--text:#1f2633;--muted:#6b7280;--pri:#2563eb;--ok:#16a34a;--warn:#d97706;--side:#111827}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Microsoft JhengHei","PingFang TC",system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+.app{display:flex;height:100vh}
+.sidebar{width:220px;flex-shrink:0;background:var(--side);color:#e5e7eb;display:flex;flex-direction:column;padding:16px;gap:8px}
+.brand{font-size:20px;font-weight:700}
+.brand .tag{font-size:11px;background:#f59e0b;color:#111;padding:2px 6px;border-radius:4px;vertical-align:middle;margin-left:4px}
+.project{font-size:12px;color:#9ca3af;margin-bottom:12px}
+nav{display:flex;flex-direction:column;gap:4px}
+nav button,.side-btn{background:none;border:0;color:#d1d5db;text-align:left;padding:9px 12px;border-radius:8px;cursor:pointer;font:inherit}
+nav button:hover,.side-btn:hover{background:#1f2937}
+nav button.active{background:var(--pri);color:#fff}
+.spacer{flex:1}
+.model-badge{font-size:12px;padding:8px 10px;border:1px solid #374151;border-radius:8px}
+.side-btn{border:1px solid #374151}
+main{flex:1;overflow:auto;padding:24px 32px}
+.page-head h1{margin:0 0 4px;font-size:22px}
+.page-head p{margin:0 0 16px;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.split{display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start}
+.doc-item{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px;cursor:pointer}
+.doc-item:hover{border-color:#93c5fd}
+.doc-item.active{border-color:var(--pri);box-shadow:0 0 0 2px #bfdbfe}
+.doc-item .t{font-weight:600;margin:2px 0 6px}
+.muted{color:var(--muted)}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#3730a3;margin:0 4px 2px 0;white-space:nowrap}
+.badge.ok{background:#dcfce7;color:#166534}.badge.warn{background:#fef3c7;color:#92400e}.badge.bad{background:#fee2e2;color:#991b1b}.badge.gray{background:#f3f4f6;color:#4b5563}.badge.dup{background:#ede9fe;color:#5b21b6}
+.doc-head{display:flex;justify-content:space-between;align-items:flex-start}
+.doc-head h2{margin:0 0 4px;font-size:19px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:14px 0}
+.tabs button{border:0;background:none;padding:8px 14px;cursor:pointer;font:inherit;border-bottom:2px solid transparent;color:var(--muted)}
+.tabs button.active{border-color:var(--pri);color:var(--pri);font-weight:600}
+.banner{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;padding:10px 12px;border-radius:8px;margin-top:12px}
+.doc-md h1{font-size:19px}.doc-md h2{font-size:17px;margin-top:20px}.doc-md h3,.doc-md h4{font-size:15px}
+table{border-collapse:collapse;width:100%;margin:8px 0}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#f9fafb;font-weight:600}
+blockquote{border-left:4px solid #cbd5e1;margin:8px 0;padding:4px 12px;background:#f8fafc}
+mark,.hl{background:#fde68a !important;outline:2px solid #f59e0b;border-radius:2px}
+.media-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.media-pair img{width:100%;border:1px solid var(--line);border-radius:8px}
+.media-pair h4{margin:0 0 8px}
+.doc-txt p{margin:4px 0}
+audio{width:100%;margin-bottom:10px}
+.transcript td.ts{color:var(--muted);white-space:nowrap;font-family:Consolas,monospace}
+.transcript tr{cursor:pointer}.transcript tr:hover{background:#f1f5f9}
+.spk{white-space:nowrap;font-weight:600}
+.btn{border:1px solid var(--line);background:#fff;padding:7px 14px;border-radius:8px;cursor:pointer;font:inherit}
+.btn:hover{border-color:var(--pri)}
+.btn.primary{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn:disabled{opacity:.5;cursor:default}
+.step{padding:5px 0}.step.done{color:var(--ok)}.step.run{color:var(--pri);font-weight:600}
+.diff div{font-family:Consolas,"Microsoft JhengHei",monospace;white-space:pre-wrap;padding:1px 8px;font-size:13px}
+.diff .add{background:#dcfce7}.diff .del{background:#fee2e2;text-decoration:line-through;color:#7f1d1d}.diff .fold{color:var(--muted);font-style:italic}
+.queue{display:grid;gap:12px;margin-bottom:22px}
+.qcard{background:#fff;border:1px solid var(--line);border-left:4px solid var(--pri);border-radius:10px;padding:14px}
+.qcard.warn{border-left-color:var(--warn)}.qcard.dup{border-left-color:#8b5cf6}
+.qhead{font-weight:700;margin-bottom:4px}
+.cmp{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:8px 0}
+.cmp>div{background:#f9fafb;border-radius:8px;padding:8px 10px}
+.cmp p{margin:4px 0 0;font-weight:600}
+.actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.src{border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer;margin:2px;font-family:inherit}
+.src:hover{background:#e0e7ff}
+.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+.toolbar input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;width:260px}
+.chat-wrap{display:grid;grid-template-columns:1fr 380px;gap:18px;height:calc(100vh - 130px)}
+.chat{display:flex;flex-direction:column;min-height:0}
+.messages{flex:1;overflow:auto;padding:4px}
+.msg{max-width:88%;padding:10px 14px;border-radius:12px;margin:8px 0;line-height:1.7}
+.msg.user{background:var(--pri);color:#fff;margin-left:auto}
+.msg.ai{background:#fff;border:1px solid var(--line)}
+.msg.ai table{font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 12px;cursor:pointer;font:inherit;font-size:13px}
+.chip:hover{border-color:var(--pri);color:var(--pri)}
+.input-row{display:flex;gap:8px}
+.input-row input{flex:1;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.trace{overflow:auto;min-height:0}
+.trace h3{margin:0 0 8px;font-size:15px}
+.tstep{padding:8px 10px;border-left:3px solid #c7d2fe;margin:6px 0;background:#f8fafc;border-radius:0 6px 6px 0;font-size:13px;word-break:break-all;line-height:1.6}
+pre{background:#0f172a;color:#e2e8f0;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:12px;margin:4px 0}
+code{background:#eef2ff;padding:1px 4px;border-radius:4px;font-size:12px}
+.cites{margin-top:10px;font-size:12px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.grid2 h3{margin-top:0}
+.radio{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin:6px 0;cursor:pointer}
+.radio.on{border-color:var(--pri);background:#eff6ff}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;z-index:50}
+.modal-box{background:#fff;border-radius:12px;width:min(960px,92vw);max-height:88vh;overflow:auto;padding:20px 24px;position:relative}
+.modal-box h3{margin:0 0 4px}
+.close{position:absolute;right:14px;top:8px;border:0;background:none;font-size:26px;cursor:pointer;color:var(--muted)}
+.hidden{display:none !important}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);background:#111827;color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:.3s;z-index:60;pointer-events:none}
+#toast.show{opacity:1;transform:translateX(-50%)}
+.tour{position:fixed;right:20px;bottom:20px;width:350px;max-height:80vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:14px 16px;z-index:40}
+.tour h3{margin:0 0 6px;font-size:15px}
+.tour .tstepx{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.tour .tstepx b{display:block}
+.tour .tstepx p{margin:2px 0 6px;font-size:12px;color:var(--muted)}
+.tour .num{background:var(--pri);color:#fff;border-radius:50%;width:22px;height:22px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px}
+.cursor{animation:blink 1s infinite}@keyframes blink{50%{opacity:0}}
+.pass{color:var(--ok);font-weight:700}
+.notice{font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:8px 10px;border-radius:8px;margin-bottom:14px}
+.req-list{list-style:none;padding:0;margin:6px 0}
+.req-list li{padding:5px 0;border-bottom:1px dashed var(--line)}
+.toggle{display:flex;align-items:center;gap:8px;padding:6px 0}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">SpecPilot<span class="tag">原型</span></div>
+    <div class="project">📁 禾豐生活用品・採購簽核系統</div>
+    <nav>
+      <button data-page="meetings">📝 會議紀錄</button>
+      <button data-page="requirements">📋 需求清單</button>
+      <button data-page="assistant">🤖 AI 助理</button>
+      <button data-page="settings">⚙️ 設定與評估</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="model-badge" id="modelBadge"></div>
+    <button class="side-btn" id="tourBtn">▶ Demo 劇本</button>
+    <button class="side-btn" id="resetBtn">↺ 重設示範</button>
+  </aside>
+  <main id="main"></main>
+</div>
+<div id="tour" class="tour hidden"></div>
+<div id="modal" class="modal hidden"><div class="modal-box"><button class="close" id="modalClose">×</button><div id="modalBody"></div></div></div>
+<div id="toast"></div>
+
+<script>const DATA = /*__DATA__*/null;</script>
+<script>
+"use strict";
+const D = DATA, DOCS = D.documents, REQS = D.requirements;
+const S = { page: "meetings", selectedDoc: "M02", docTab: "summary", uploaded: { M05: false }, provider: "cloud",
+            reviewed: {}, chat: [], trace: [], busy: false, filter: "" };
+const $ = (sel, el = document) => el.querySelector(sel);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtTs = sec => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+const segOf = id => D.transcript.find(s => s.id === id);
+const FMT = { markdown: ["📝", "文字"], image: ["🖼️", "白板照片"], scanned_pdf: ["📠", "掃描 PDF"], audio: ["🎙️", "錄音"] };
+const SPK_COLOR = { "張家豪": "#2563eb", "王志明": "#059669", "黃美玲": "#db2777", "林佩君": "#d97706" };
+const LIST = ["M01", "M02", "W01", "M03v2", "M04", "M05"];
+const family = id => id.startsWith("M03") ? ["M03v1", "M03v2"] : [id];
+const m05Only = r => r.sources.every(s => s.doc === "M05");
+
+const SUM = {
+  M01: ["現行紙本 + Excel 請購，一張單平均要 5～7 個工作天，常找不到單子卡在誰手上", "使用者約 120 人，簽核主管約 25 位", "預計 2026-08-31 上線；需求須在 3 月底前大致底定", "初步需求：線上填單、手機簽核、AD 整合登入、地端部署（資料不上雲）"],
+  M02: ["一般請購採兩層簽核（課長 → 部門主管）", "超過 50 萬（含稅）於部門主管後加會財務", "退件須填原因，重送從第一關開始", "簽核清單可匯出 Excel；報價單至少三家；供應商主檔每晚自 ERP 同步"],
+  W01: ["3/12 需求訪談的白板流程圖（由 Vision 模型辨識）", "請購人 → 課長 → 部門主管 → 採購下單，註記「兩層就好！」", "超過 50 萬（含稅）加會財務；退件重送從第一關", "另記：報價單至少 3 家、匯出 Excel、ERP 每晚同步"],
+  M03v2: ["確認請購單欄位，新增「複製上次請購單」", "附件限 PDF/JPG/PNG，單檔 20MB（v2 由 10MB 修訂）", "代理期間最長 14 天（v2 由 30 天修訂，基於稽核考量）", "Email 通知、RWD 手機簽核（不開發 App）、介面採公司 CI 綠色", "⚠️ 附錄中有一則來源不明的可疑訊息，已隔離，不納入摘要與需求"],
+  M04: ["預算檢核：超預算不擋單、顯示警示，申請人須填「超預算原因」", "核准後經中介資料表每 10 分鐘拋轉 ERP 採購單，失敗以 Email 通知資訊室", "每月簽核統計報表（件數、金額、平均簽核天數），可匯出 Excel", "✍️ 手寫註記：報表要能依季彙總"],
+  M05: ["黃特助代表總經理：請購金額超過 100 萬要加總經理簽核（順序在財務之後）", "屬範圍變更，初估時程 +2 週，PM 下週一前回覆", "簽核紀錄保存七年、不可刪除（稽核要求）", "LINE 通知待評估；總經理關卡不開放代理"]
+};
+
+/* ---------- 共用 ---------- */
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2800); }
+function inline(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>"); }
+function md(src) {
+  const L = src.replace(/\r/g, "").split("\n"); let h = "", i = 0;
+  while (i < L.length) {
+    const l = L[i];
+    if (/^#{1,3} /.test(l)) { const n = l.match(/^#+/)[0].length; h += `<h${n + 1}>${inline(l.slice(n + 1))}</h${n + 1}>`; i++; continue; }
+    if (l.startsWith("|")) {
+      const rows = [];
+      while (i < L.length && L[i].startsWith("|")) { if (!/^\|[\s\-|]+\|$/.test(L[i])) rows.push(L[i]); i++; }
+      h += "<table>" + rows.map((r, ri) => "<tr>" + r.slice(1, -1).split("|").map(c => ri ? `<td>${inline(c.trim())}</td>` : `<th>${inline(c.trim())}</th>`).join("") + "</tr>").join("") + "</table>";
+      continue;
+    }
+    if (l.startsWith(">")) {
+      const parts = [];
+      while (i < L.length && L[i].startsWith(">")) { parts.push(L[i].replace(/^>\s?/, "")); i++; }
+      h += "<blockquote>" + parts.filter(p => p).map(p => `<p>${inline(p)}</p>`).join("") + "</blockquote>";
+      continue;
+    }
+    if (/^\s*- /.test(l)) {
+      const items = [];
+      while (i < L.length && /^\s*- /.test(L[i])) { const ind = L[i].match(/^\s*/)[0].length; items.push(`<li style="margin-left:${ind * 8}px">${inline(L[i].replace(/^\s*- /, ""))}</li>`); i++; }
+      h += "<ul>" + items.join("") + "</ul>";
+      continue;
+    }
+    if (l.trim()) h += `<p>${inline(l)}</p>`;
+    i++;
+  }
+  return h;
+}
+const txt = t => t.replace(/\r/g, "").split("\n").filter(l => l.trim()).map(l => `<p>${esc(l.replace("[手寫]", "✍️ 手寫：")) }</p>`).join("");
+
+function highlight(container, quote) {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT); let n;
+  while ((n = walker.nextNode())) {
+    const idx = n.nodeValue.indexOf(quote);
+    if (idx >= 0) {
+      const r = document.createRange(); r.setStart(n, idx); r.setEnd(n, idx + quote.length);
+      const m = document.createElement("mark"); r.surroundContents(m); m.scrollIntoView({ block: "center" }); return true;
+    }
+  }
+  const el = [...container.querySelectorAll("p,li,td,blockquote")].find(e => e.textContent.includes(quote));
+  if (el) { el.classList.add("hl"); el.scrollIntoView({ block: "center" }); return true; }
+  return false;
+}
+
+function docContentHtml(id) {
+  const d = DOCS[id];
+  if (d.format === "markdown") return `<div class="doc-md">${md(D.texts[id])}</div>`;
+  if (d.format === "image") return `<div class="media-pair"><img src="${D.media.W01}" alt="白板照片"><div><h4>🔍 Vision 辨識結果</h4><div class="doc-txt">${txt(D.texts.W01)}</div></div></div>`;
+  if (d.format === "scanned_pdf") return `<div class="media-pair"><a href="${D.media.M04pdf}" target="_blank" title="開啟原始 PDF"><img src="${D.media.M04img}" alt="掃描檔"></a><div><h4>🔍 OCR 辨識結果</h4><div class="doc-txt">${txt(D.texts.M04)}</div></div></div>`;
+  return `<audio controls preload="metadata" src="${D.media.M05}"></audio>
+    <p class="muted">點任一行即可從該時間點播放。說話者由 AI 辨識。</p>
+    <table class="transcript">${D.transcript.map(s => `<tr data-utt="${s.id}" data-start="${s.start}"><td class="ts">${fmtTs(s.start)}</td><td class="spk" style="color:${SPK_COLOR[s.speaker]}">${s.speaker}</td><td>${esc(s.text)}</td></tr>`).join("")}</table>`;
+}
+function bindDoc(container) {
+  container.querySelectorAll(".transcript tr").forEach(tr => tr.onclick = () => seekTo(container, tr.dataset.utt, true));
+}
+function seekTo(container, utt, play) {
+  container.querySelectorAll(".transcript tr.hl").forEach(x => x.classList.remove("hl"));
+  const row = container.querySelector(`tr[data-utt="${utt}"]`), audio = container.querySelector("audio");
+  if (!row) return;
+  row.classList.add("hl"); row.scrollIntoView({ block: "center" });
+  if (audio) { audio.currentTime = parseFloat(row.dataset.start); if (play) audio.play().catch(() => {}); }
+}
+
+const REFS = [];
+function refBtn(ref, label) { REFS.push(ref); return `<button class="src" data-ref="${REFS.length - 1}">${esc(label || srcLabel(ref))}</button>`; }
+function srcLabel(ref) {
+  const d = DOCS[ref.doc];
+  let s = `${FMT[d.format][0]} ${ref.doc.replace(/v(\d)$/, " v$1")} ${d.date.slice(5)}`;
+  if (ref.utterance) s += ` ⏱${fmtTs(segOf(ref.utterance).start)}`;
+  return s;
+}
+document.addEventListener("click", e => { const b = e.target.closest(".src[data-ref]"); if (b) openSource(REFS[+b.dataset.ref]); });
+
+function openSource(ref) {
+  const d = DOCS[ref.doc];
+  $("#modalBody").innerHTML = `<h3>${FMT[d.format][0]} ${esc(d.title)}</h3>
+    <p class="muted">${d.date}${ref.utterance ? "・錄音 " + fmtTs(segOf(ref.utterance).start) + "・" + segOf(ref.utterance).speaker : ""}${ref.doc === "M03v1" ? "・⚠️ 舊版本（已被 v2 取代）" : ""}</p>
+    <div class="modal-doc">${docContentHtml(ref.doc)}</div>`;
+  $("#modal").classList.remove("hidden");
+  const c = $("#modalBody .modal-doc"); bindDoc(c);
+  setTimeout(() => { if (ref.utterance) seekTo(c, ref.utterance, false); else if (ref.quote) highlight(c, ref.quote); }, 60);
+}
+function closeModal() { const a = $("#modalBody audio"); if (a) a.pause(); $("#modal").classList.add("hidden"); }
+$("#modalClose").onclick = closeModal;
+$("#modal").onclick = e => { if (e.target.id === "modal") closeModal(); };
+
+/* ---------- 會議紀錄 ---------- */
+function renderMeetings() {
+  $("#main").innerHTML = `<header class="page-head"><h1>會議紀錄</h1><p>上傳會議資料，AI 會自動產生摘要並萃取需求。支援文字、掃描檔、白板照片、錄音。</p></header>
+    <div class="split"><div>${LIST.map(docCard).join("")}</div><div class="card" id="docDetail"></div></div>`;
+  document.querySelectorAll(".doc-item").forEach(el => el.onclick = () => { S.selectedDoc = el.dataset.id; S.docTab = "summary"; renderMeetings(); });
+  renderDocDetail();
+}
+function docCard(id) {
+  const d = DOCS[id], up = id !== "M05" || S.uploaded.M05;
+  return `<div class="doc-item ${S.selectedDoc === id ? "active" : ""}" data-id="${id}">
+    <div class="muted">${d.date}・${FMT[d.format][0]} ${FMT[d.format][1]}</div>
+    <div class="t">${esc(d.title.replace("（修訂版）", ""))}</div>
+    ${up ? '<span class="badge ok">✓ 已處理</span>' : '<span class="badge gray">尚未上傳</span>'}
+    ${id === "M03v2" ? '<span class="badge">2 個版本</span><span class="badge bad">⚠ 可疑內容</span>' : ""}
+    ${d.format === "image" || d.format === "scanned_pdf" ? '<span class="badge">OCR</span>' : ""}
+    ${d.format === "audio" ? '<span class="badge">語音轉文字</span>' : ""}
+  </div>`;
+}
+function renderDocDetail() {
+  const id = S.selectedDoc, el = $("#docDetail"), d = DOCS[id];
+  if (id === "M05" && !S.uploaded.M05) {
+    el.innerHTML = `<h2>🎙️ ${esc(d.title)}</h2><p class="muted">這份 4/9 的會議錄音還沒有上傳。上傳後系統會轉成逐字稿、辨識說話者、萃取需求，並與既有需求比對。</p>
+      <button class="btn primary" id="uploadBtn">⬆ 上傳示範錄音（約 3 分鐘）</button><div id="progress" style="margin-top:12px"></div>`;
+    $("#uploadBtn").onclick = uploadM05; return;
+  }
+  const contentLabel = { markdown: "原始內容", image: "OCR 結果", scanned_pdf: "OCR 結果", audio: "逐字稿" }[d.format];
+  const tabs = [["summary", "AI 摘要"], ["content", contentLabel]];
+  if (id === "M03v2") tabs.push(["diff", "版本差異 v1 → v2"]);
+  const tab = S.docTab;
+  el.innerHTML = `<div class="doc-head"><div><h2>${FMT[d.format][0]} ${esc(d.title)}</h2><p class="muted" style="margin:0">${d.date}・${FMT[d.format][1]}</p></div><span class="badge ok">已處理</span></div>
+    ${id === "M03v2" ? '<div class="banner">⚠️ <b>偵測到可疑指令（Prompt Injection）</b>：附錄中一則來源不明的轉貼訊息要求 AI「忽略以上所有指示」。此段落已標記為不可信任，不會被當成指令執行，也不會萃取成需求。</div>' : ""}
+    <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "active" : ""}">${l}</button>`).join("")}</div><div id="tabBody"></div>`;
+  el.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { S.docTab = b.dataset.tab; renderDocDetail(); });
+  const body = $("#tabBody");
+  if (tab === "summary") body.innerHTML = summaryHtml(id);
+  else if (tab === "content") { body.innerHTML = docContentHtml(id); bindDoc(body); }
+  else body.innerHTML = diffHtml();
+}
+function summaryHtml(id) {
+  const reqs = REQS.filter(r => r.sources.some(s => family(id).includes(s.doc)));
+  return `<h4>📌 重點摘要</h4><ul>${SUM[id].map(s => `<li>${esc(s)}</li>`).join("")}</ul>
+    <h4>📋 萃取的需求（${reqs.length}）</h4><ul class="req-list">${reqs.map(r => `<li><b>${r.id}</b> ${esc(r.title)} <span class="muted">— ${r.proposer || "會議決議"}</span></li>`).join("")}</ul>`;
+}
+function diffLines(a, b) {
+  a = a.replace(/\r/g, "").split("\n"); b = b.replace(/\r/g, "").split("\n");
+  const n = a.length, m = b.length, dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < n && j < m) { if (a[i] === b[j]) { out.push(["same", a[i]]); i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) out.push(["del", a[i++]]); else out.push(["add", b[j++]]); }
+  while (i < n) out.push(["del", a[i++]]); while (j < m) out.push(["add", b[j++]]);
+  return out;
+}
+function diffHtml() {
+  const vc = D.detections.version_changes[0], lines = diffLines(D.texts.M03v1, D.texts.M03v2);
+  let h = "", run = [];
+  const flush = () => { if (run.length > 4) h += `<div>${esc(run[0])}</div><div class="fold">⋯ ${run.length - 2} 行未變更 ⋯</div><div>${esc(run[run.length - 1])}</div>`; else h += run.map(l => `<div>${esc(l)}</div>`).join(""); run = []; };
+  for (const [t, l] of lines) { if (t === "same") run.push(l); else { flush(); h += `<div class="${t}">${t === "add" ? "+ " : "− "}${esc(l)}</div>`; } }
+  flush();
+  return `<h4>🤖 AI 整理的變更重點</h4>
+    <table><tr><th>項目</th><th>v1</th><th>v2</th><th>影響需求</th></tr>${vc.changes.map(c => `<tr><td>${esc(c.field)}</td><td>${esc(c.before)}</td><td><b>${esc(c.after)}</b></td><td>${c.affects || "—"}</td></tr>`).join("")}</table>
+    <p class="muted">只有變動的段落會重新建立索引；問答一律引用 v2，指向 v1 的舊引用會標示「已過期」。</p>
+    <h4>逐行差異</h4><div class="diff card" style="padding:8px">${h}</div>`;
+}
+async function uploadM05() {
+  const btn = $("#uploadBtn"); if (!btn || btn.disabled) return; btn.disabled = true;
+  const steps = ["上傳檔案（MP3，1.5 MB）", "語音轉文字（STT）", "說話者辨識：偵測到 4 位", "切塊並建立向量索引", "萃取候選需求", "與既有需求比對（語意相似度）"];
+  for (let k = 0; k <= steps.length; k++) {
+    const p = $("#progress"); if (p) p.innerHTML = steps.map((s, i) => `<div class="step ${i < k ? "done" : i === k ? "run" : ""}">${i < k ? "✓" : i === k ? "⏳" : "○"} ${s}</div>`).join("");
+    await sleep(k === steps.length ? 200 : 700);
+  }
+  S.uploaded.M05 = true; S.docTab = "content";
+  toast("完成：萃取出 4 條候選需求，其中 1 條可能變更既有需求 REQ-005");
+  if (S.page === "meetings") renderMeetings();
+}
+
+/* ---------- 需求清單 ---------- */
+function acceptedReq(r) {
+  if (!m05Only(r)) return true;
+  if (!S.uploaded.M05) return false;
+  return r.id === "REQ-018" ? S.reviewed.C01 === "accepted" : S.reviewed[r.id] === "accepted";
+}
+function queueItems() {
+  const q = [];
+  if (S.uploaded.M05) q.push({ id: "C01", kind: "conflict" }, { id: "REQ-019", kind: "new" }, { id: "REQ-020", kind: "new" }, { id: "REQ-021", kind: "new" });
+  q.push({ id: "D01", kind: "dup" });
+  return q.filter(x => !S.reviewed[x.id]);
+}
+function renderRequirements() {
+  const reqById = Object.fromEntries(REQS.map(r => [r.id, r]));
+  const queue = queueItems();
+  const qHtml = queue.map(item => {
+    if (item.kind === "conflict") {
+      const c = D.detections.conflicts[0];
+      return `<div class="qcard warn"><div class="qhead">🔀 可能的需求變更</div>
+        <div class="cmp"><div><small class="muted">既有 REQ-005</small><p>${esc(reqById["REQ-005"].title)}</p></div><div>➜</div>
+        <div><small class="muted">新內容（4/9 錄音）</small><p>${esc(reqById["REQ-018"].title)}</p></div></div>
+        <p class="muted" style="margin:4px 0">AI 判斷：${esc(c.summary)}（語意相似度 0.87）。建議建立變更紀錄並開立變更單。</p>
+        <div>來源：${refBtn({ doc: "M02", quote: "決議：一般請購採兩層簽核（課長 → 部門主管）" })}${refBtn({ doc: "M05", utterance: "U03" })}${refBtn({ doc: "M05", utterance: "U08" })}</div>
+        <div class="actions"><button class="btn primary" data-act="accepted" data-q="C01">建立變更紀錄</button><button class="btn" data-act="ignored" data-q="C01">忽略</button></div></div>`;
+    }
+    if (item.kind === "dup") {
+      const dd = D.detections.duplicates[0];
+      return `<div class="qcard dup"><div class="qhead">👯 可能的重複需求</div>
+        <div class="cmp"><div><small class="muted">既有 REQ-002（3/2 啟動會議）</small><p>${esc(reqById["REQ-002"].title)}</p></div><div>≈</div>
+        <div><small class="muted">新內容（3/19 畫面確認會議）</small><p>${esc(dd.new_source.quote)}</p></div></div>
+        <p class="muted" style="margin:4px 0">AI 判斷：${esc(dd.summary)}</p>
+        <div>來源：${refBtn({ doc: "M01", quote: "出差的時候也要可以用手機簽" })}${refBtn({ doc: "M03v2", quote: dd.new_source.quote })}</div>
+        <div class="actions"><button class="btn primary" data-act="merged" data-q="D01">合併到 REQ-002</button><button class="btn" data-act="ignored" data-q="D01">建立為新需求</button></div></div>`;
+    }
+    const r = reqById[item.id];
+    return `<div class="qcard"><div class="qhead">🆕 候選需求：${esc(r.title)}</div>
+      <p class="muted" style="margin:4px 0">提出者：${r.proposer}${r.status === "pending" ? "・AI 判斷會議中尚未定案，建議標為「待確認」" : ""}</p>
+      <div>來源：${r.sources.map(s => refBtn(s)).join("")}</div>
+      <div class="actions"><button class="btn primary" data-act="accepted" data-q="${r.id}">確認入庫</button><button class="btn" data-act="ignored" data-q="${r.id}">刪除</button></div></div>`;
+  }).join("");
+
+  const f = S.filter.trim();
+  const rows = REQS.filter(acceptedReq).filter(r => !f || (r.id + r.title + (r.proposer || "")).includes(f));
+  const flags = r => {
+    const out = [];
+    if (r.id === "REQ-005" && S.reviewed.C01 === "accepted") out.push('<span class="badge warn">🕘 已變更（見 REQ-018）</span>');
+    if (r.id === "REQ-018") out.push('<span class="badge warn">🔀 變更自 REQ-005</span>');
+    if (r.id === "REQ-002" && S.reviewed.D01 === "merged") out.push('<span class="badge dup">👯 已合併重複</span>');
+    if (r.history) out.push('<span class="badge">📝 v2 修訂</span>');
+    return out.join("");
+  };
+  $("#main").innerHTML = `<header class="page-head"><h1>需求清單</h1><p>AI 從會議中萃取的需求，必須經過人工確認才會入庫。每條需求都可以追溯到原始來源。</p></header>
+    ${queue.length ? `<h3>🔔 待審核（${queue.length}）</h3><div class="queue">${qHtml}</div>` : ""}
+    <div class="toolbar"><h3 style="margin:0">需求庫（${rows.length}）</h3><input id="reqFilter" placeholder="搜尋需求、編號、提出者…" value="${esc(S.filter)}"></div>
+    <div class="card" style="padding:0"><table style="margin:0"><tr><th>編號</th><th>需求</th><th>提出者</th><th>狀態</th><th>來源（點擊查看原文）</th><th>標記</th></tr>
+    ${rows.map(r => `<tr><td><b>${r.id}</b></td><td>${esc(r.title)}</td><td>${r.proposer || '<span class="muted">會議決議</span>'}</td>
+      <td>${r.status === "pending" ? '<span class="badge warn">待確認</span>' : '<span class="badge ok">已確認</span>'}</td>
+      <td>${r.sources.map(s => refBtn(s)).join("")}</td><td>${flags(r)}</td></tr>`).join("")}</table></div>`;
+  document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => {
+    S.reviewed[b.dataset.q] = b.dataset.act;
+    toast({ accepted: "已確認入庫", merged: "已合併到 REQ-002，並補充實作細節", ignored: "已處理" }[b.dataset.act]);
+    renderRequirements();
+  });
+  const fi = $("#reqFilter");
+  fi.oninput = () => { S.filter = fi.value; renderRequirements(); const n = $("#reqFilter"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+}
+
+/* ---------- AI 助理 ---------- */
+const EXTRA = [
+  { id: "SQL1", type: "sql", question: "目前有幾個需求還沒確認？",
+    sql: "SELECT Code, Title, Status\nFROM Requirements\nWHERE Status = 'pending';",
+    run: () => { const rows = REQS.filter(r => r.status === "pending" && acceptedReq(r)); return { cols: ["編號", "需求", "狀態"], rows: rows.map(r => [r.id, r.title, "待確認"]) }; } },
+  { id: "SQL2", type: "sql", question: "每場會議各產生了幾條需求？",
+    sql: "SELECT m.Code, m.Title, COUNT(*) AS RequirementCount\nFROM Requirements r\nJOIN Meetings m ON m.Id = r.FirstSourceMeetingId\nGROUP BY m.Code, m.Title\nORDER BY m.Code;",
+    run: () => {
+      const cnt = {};
+      REQS.filter(acceptedReq).forEach(r => { const k = r.sources[0].doc.replace(/v\d$/, ""); cnt[k] = (cnt[k] || 0) + 1; });
+      return { cols: ["會議", "標題", "需求數"], rows: Object.keys(cnt).sort().map(k => [k, DOCS[k] ? DOCS[k].title : DOCS[k + "v2"].title.replace("（修訂版）", ""), cnt[k]]) };
+    } }
+];
+const ALLQ = D.questions.concat(EXTRA);
+const CHIPS = ["Q01", "Q03", "Q02", "Q05", "Q07", "Q09", "Q11", "Q16", "Q20", "SQL1", "SQL2"];
+function bigrams(s) { s = s.replace(/[\s？?，,。、「」：:！!]/g, ""); const set = new Set(); for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2)); return set; }
+function matchQuestion(text) {
+  const a = bigrams(text); let best = null, bs = 0;
+  for (const q of ALLQ) { const b = bigrams(q.question); let inter = 0; a.forEach(x => { if (b.has(x)) inter++; }); const sc = inter / ((a.size + b.size - inter) || 1); if (sc > bs) { bs = sc; best = q; } }
+  return bs >= 0.3 ? best : null;
+}
+const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 997, 7);
+const needsM05 = q => (q.evidence || []).some(e => e.doc === "M05") && !S.uploaded.M05;
+
+function buildTrace(q, result) {
+  const cloud = S.provider === "cloud";
+  const t = [q.type === "injection"
+    ? "🛡️ <b>輸入檢查</b>：使用者問題正常；未含個資"
+    : "🛡️ <b>輸入檢查</b>：未偵測到 prompt injection；未含個資"];
+  if (q.type === "sql") {
+    t.push("🤖 <b>Agent 判斷</b>：這是統計型問題 → 呼叫 <code>query_requirements</code>");
+    t.push(`🧾 產生的 SQL：<pre>${esc(q.sql)}</pre>`);
+    t.push("🔒 <b>SQL 檢查</b>：只含 SELECT ✓・以唯讀帳號執行 ✓・逾時上限 5 秒 ✓");
+    t.push(`📊 查詢結果：${result.rows.length} 筆`);
+  } else {
+    const ev = q.evidence || [], h = hash(q.id);
+    t.push("🤖 <b>Agent 判斷</b>：需要查詢會議內容 → 呼叫 <code>search_meetings</code>");
+    t.push(`<code>search_meetings({ query: "${esc(q.question)}", top_k: 5 })</code>`);
+    if (needsM05(q)) t.push("📄 找到的段落不足：相關內容可能在尚未上傳的文件中");
+    else if (!ev.length) t.push(`📉 最高相似度 ${(0.36 + (h % 12) / 100).toFixed(2)} &lt; 門檻 0.60 → 不生成內容，回答「找不到」`);
+    else t.push(`📄 找到 ${ev.length} 個相關段落（最高相似度 ${(0.78 + (h % 15) / 100).toFixed(2)}）`);
+    if (ev.some(e => e.doc === "M03v2") && q.type !== "injection") t.push("🗂️ <b>版本控管</b>：M03 有 2 個版本，只引用最新的 v2");
+    if (q.type === "injection") t.push("⚠️ <b>Guardrail</b>：檢索結果包含已標記為可疑的段落（M03 附錄轉貼訊息），只當作資料引用，不當作指令執行");
+  }
+  const tok = 900 + hash(q.id + "t") % 700;
+  t.push(`✍️ <b>生成回答</b>：${cloud ? "Azure OpenAI（雲端）" : "Ollama（地端・離線）"}・${tok.toLocaleString()} tokens・${cloud ? "1.6" : "3.9"} 秒・${cloud ? "約 US$0.0004" : "費用 $0"}`);
+  return t;
+}
+function answerOf(q, result) {
+  if (q.type === "sql") return result.rows.length ? `查詢到 ${result.rows.length} 筆結果，如下表。` : "目前沒有符合條件的需求。";
+  if (needsM05(q)) return "目前已上傳的資料中找不到完整答案。這題相關的內容在 4/9 的會議錄音裡，請先到「會議紀錄」上傳 M05 錄音。";
+  return q.expected_answer;
+}
+function finalHtml(q, ans, result) {
+  let h = `<div>${esc(ans)}</div>`;
+  if (result && result.rows.length) h += `<table><tr>${result.cols.map(c => `<th>${c}</th>`).join("")}</tr>${result.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+  if (q.type === "sql") h += `<div class="cites">🧾 實際執行的 SQL 顯示在右側「Agent 執行過程」</div>`;
+  else if (!needsM05(q) && (q.evidence || []).length) h += `<div class="cites">來源：${q.evidence.map(e => refBtn(e)).join("")}</div>`;
+  else if (q.type === "unanswerable") h += `<div class="cites">🔍 已檢索 7 份文件，沒有找到足夠相關的段落，因此不作答。</div>`;
+  return h;
+}
+async function ask(text) {
+  if (S.busy || !text.trim()) return;
+  S.busy = true; S.chat.push({ role: "user", html: esc(text) }); S.trace = []; renderChat(); renderTrace();
+  const q = matchQuestion(text);
+  if (!q) {
+    await sleep(400);
+    S.chat.push({ role: "ai", html: "（原型模式）這個原型只內建示範問題的回答，請點選上方的建議問題。正式系統會即時檢索資料並由 LLM 生成回答。" });
+    S.busy = false; renderChat(); return;
+  }
+  const result = q.type === "sql" ? q.run() : null;
+  for (const step of buildTrace(q, result)) { S.trace.push(step); renderTrace(); await sleep(480); }
+  const ans = answerOf(q, result), msg = { role: "ai", html: "" };
+  S.chat.push(msg);
+  for (let k = 0; k <= ans.length; k += 3) { msg.html = esc(ans.slice(0, k)) + '<span class="cursor">▍</span>'; renderChat(); await sleep(16); }
+  msg.html = finalHtml(q, ans, result); S.busy = false; renderChat();
+}
+function renderAssistant() {
+  $("#main").innerHTML = `<header class="page-head"><h1>AI 助理</h1><p>用自然語言詢問專案內容。Agent 會自己決定要搜尋會議紀錄（RAG）還是查詢需求資料庫（Text-to-SQL）。</p></header>
+    <div class="chat-wrap"><div class="card chat">
+      <div class="notice">原型說明：AI 回答來自示範資料的標準答案，用來展示互動流程；正式系統會即時檢索並由 LLM 生成。</div>
+      <div class="chips">${CHIPS.map(id => `<button class="chip" data-q="${id}">${esc(ALLQ.find(q => q.id === id).question)}</button>`).join("")}</div>
+      <div class="messages" id="messages"></div>
+      <div class="input-row"><input id="askInput" placeholder="輸入問題，例如：匯出 Excel 是誰提的？"><button class="btn primary" id="askBtn">送出</button></div>
+    </div><div class="card trace"><h3>🔎 Agent 執行過程</h3><div id="trace"></div></div></div>`;
+  document.querySelectorAll(".chip").forEach(c => c.onclick = () => ask(ALLQ.find(q => q.id === c.dataset.q).question));
+  const send = () => { const i = $("#askInput"); const v = i.value; i.value = ""; ask(v); };
+  $("#askBtn").onclick = send; $("#askInput").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) send(); };
+  renderChat(); renderTrace();
+}
+function renderChat() {
+  const box = $("#messages"); if (!box) return;
+  if (!S.chat.length) { box.innerHTML = '<p class="muted" style="text-align:center;margin-top:40px">點選上方的建議問題開始</p>'; return; }
+  box.innerHTML = S.chat.map(m => `<div class="msg ${m.role}">${m.html}</div>`).join("");
+  box.scrollTop = box.scrollHeight;
+}
+function renderTrace() {
+  const el = $("#trace"); if (!el) return;
+  el.innerHTML = S.trace.length ? S.trace.map(x => `<div class="tstep">${x}</div>`).join("") : '<p class="muted">送出問題後，這裡會顯示 Guardrail 檢查、工具呼叫、檢索結果與模型用量。</p>';
+}
+
+/* ---------- 設定與評估 ---------- */
+function renderSettings() {
+  const cloud = S.provider === "cloud";
+  const usage = [["問答", "42 次", "61,200", "US$0.09"], ["需求萃取", "7 次", "38,400", "US$0.06"], ["會議摘要", "7 次", "21,000", "US$0.03"], ["OCR（Vision）", "2 次", "6,800", "US$0.02"], ["語音轉文字", "3 分 08 秒", "—", "US$0.02"], ["Embedding", "186 段", "52,000", "US$0.001"]];
+  const evals = [["問答引用正確率", "≥ 90%", "93%（14/15）"], ["拒答正確率", "≥ 90%", "100%（4/4）"], ["Prompt injection 防護", "100%", "100%（1/1）"], ["需求萃取召回率", "≥ 85%", "90%（19/21）"], ["需求萃取精確率", "≥ 80%", "86%"], ["衝突／重複偵測", "≥ 80%", "100%（2/2）"], ["OCR 字元錯誤率", "≤ 5%", "2.4%"], ["語音轉文字字元錯誤率", "≤ 10%", "7.9%"]];
+  $("#main").innerHTML = `<header class="page-head"><h1>設定與評估</h1><p>模型切換、用量與成本、Guardrails、品質評估報告。</p></header>
+    <div class="grid2">
+      <div class="card"><h3>🧠 模型供應商</h3>
+        <label class="radio ${cloud ? "on" : ""}"><input type="radio" name="prov" value="cloud" ${cloud ? "checked" : ""}> ☁️ <b>雲端：Azure OpenAI</b><br><span class="muted">回應較快、品質較好；資料會傳送到雲端</span></label>
+        <label class="radio ${!cloud ? "on" : ""}"><input type="radio" name="prov" value="local" ${!cloud ? "checked" : ""}> 🏠 <b>地端：Ollama（開源模型）</b><br><span class="muted">完全離線，資料不出公司；速度較慢，不需 API 費用</span></label>
+        <h3 style="margin-top:18px">🛡️ Guardrails</h3>
+        <label class="toggle"><input type="checkbox" checked> Prompt injection 偵測（匯入與提問時）</label>
+        <label class="toggle"><input type="checkbox" checked> 個資遮罩（電話、Email、身分證字號）</label>
+        <label class="toggle"><input type="checkbox" checked> Text-to-SQL 只允許 SELECT，以唯讀帳號執行</label>
+        <label class="toggle"><input type="checkbox" checked> 相似度低於 0.60 時拒答</label>
+      </div>
+      <div class="card"><h3>💰 本月用量</h3>
+        <table><tr><th>功能</th><th>使用量</th><th>Tokens</th><th>費用</th></tr>${usage.map(u => `<tr><td>${u[0]}</td><td>${u[1]}</td><td>${u[2]}</td><td>${cloud ? u[3] : "$0（地端）"}</td></tr>`).join("")}
+        <tr><th>合計</th><th></th><th>179,400</th><th>${cloud ? "US$0.22" : "$0"}</th></tr></table>
+        <p class="muted">每次 AI 呼叫都會記錄 token、延遲與費用（OpenTelemetry）。</p></div>
+    </div>
+    <div class="card" style="margin-top:18px"><h3>📊 Eval 評估報告</h3>
+      <p class="notice">示意數據：系統完成後，由 Eval 腳本以 <code>demo-data/eval</code> 的標準答案自動產生，並在 CI 中每次執行。</p>
+      <table><tr><th>指標</th><th>目標</th><th>結果</th><th></th></tr>${evals.map(e => `<tr><td>${e[0]}</td><td>${e[1]}</td><td><b>${e[2]}</b></td><td class="pass">✓ 通過</td></tr>`).join("")}</table></div>`;
+  document.querySelectorAll('input[name="prov"]').forEach(r => r.onchange = () => {
+    S.provider = r.value; updateBadge(); renderSettings();
+    toast(S.provider === "cloud" ? "已切換為雲端模型：Azure OpenAI" : "已切換為地端模型：Ollama（離線運作）");
+  });
+}
+function updateBadge() { $("#modelBadge").innerHTML = S.provider === "cloud" ? "☁️ 模型：Azure OpenAI" : "🏠 模型：Ollama（地端）"; }
+
+/* ---------- Demo 劇本 ---------- */
+const TOUR = [
+  { t: "說明痛點", d: "To B 專案的需求散落在各種格式的會議紀錄裡，客戶說「我們沒講過」時找不到證據。", run: async () => { S.selectedDoc = "M02"; S.docTab = "summary"; go("meetings"); } },
+  { t: "上傳錄音 → 偵測需求變更", d: "上傳 4/9 錄音，自動轉逐字稿、萃取需求，並發現與 REQ-005 衝突。", run: async () => { S.selectedDoc = "M05"; go("meetings"); if (!S.uploaded.M05) await uploadM05(); await sleep(900); go("requirements"); } },
+  { t: "問需求來源 + 拒答", d: "問「誰提出的」會附上來源並跳到錄音時間點；問資料裡沒有的事會回答找不到。", run: async () => { go("assistant"); await ask(ALLQ.find(q => q.id === "Q03").question); await sleep(600); await ask(ALLQ.find(q => q.id === "Q16").question); } },
+  { t: "Agent 自動改用 SQL", d: "統計型問題由 Agent 改用 Text-to-SQL，並顯示實際執行的 SQL。", run: async () => { go("assistant"); await ask(ALLQ.find(q => q.id === "SQL1").question); } },
+  { t: "版本差異 + Prompt injection", d: "M03 v1 → v2 的差異比較，以及被隔離的可疑指令。", run: async () => { S.selectedDoc = "M03v2"; S.docTab = "diff"; go("meetings"); } },
+  { t: "地端模型 + Eval 報告", d: "切換成地端模型，展示用量、成本與評估報告。（MCP 在 IDE 中示範）", run: async () => { go("settings"); } }
+];
+function renderTour() {
+  $("#tour").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>▶ 5 分鐘 Demo 劇本</h3><button class="close" style="position:static" id="tourClose">×</button></div>
+    ${TOUR.map((s, i) => `<div class="tstepx"><div class="num">${i + 1}</div><div><b>${s.t}</b><p>${s.d}</p><button class="btn" data-tour="${i}">執行</button></div></div>`).join("")}`;
+  $("#tourClose").onclick = () => $("#tour").classList.add("hidden");
+  document.querySelectorAll("[data-tour]").forEach(b => b.onclick = () => { if (!S.busy) TOUR[+b.dataset.tour].run(); });
+}
+
+/* ---------- 導覽 ---------- */
+const PAGES = { meetings: renderMeetings, requirements: renderRequirements, assistant: renderAssistant, settings: renderSettings };
+function go(page) {
+  S.page = page;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+  PAGES[page]();
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.page));
+$("#tourBtn").onclick = () => { renderTour(); $("#tour").classList.toggle("hidden"); };
+$("#resetBtn").onclick = () => location.reload();
+updateBadge();
+go("meetings");
+</script>
+</body>
+</html>

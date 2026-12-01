@@ -1,0 +1,248 @@
+@page "/mcp-demo"
+@rendermode InteractiveServer
+@using System.Diagnostics
+@using System.Net.Http.Headers
+@using System.Text
+@using System.Text.Json
+@inject NavigationManager Nav
+@inject IHttpClientFactory HttpFactory
+
+<PageTitle>MCP Server (F9) - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">🔌 F9 MCP Server：對外部 IDE 與 AI 助理開放標準工具</h1>
+<p class="text-muted">使用官方 <code>ModelContextProtocol.AspNetCore</code> SDK，將內部的 <code>AgentTools</code> 包裝成符合 <b>Streamable HTTP（JSON-RPC 2.0）</b> 標準的 MCP Server，掛載在 <code>@McpEndpointUrl</code>。</p>
+
+<div class="alert alert-light border small mb-3">
+    <b>💡 架構亮點（Thin Adapter ＋ 最小權限原則）：</b>
+    <code>SpecPilotMcpTools.cs</code> <b>零重複程式碼</b>直接複用 <code>AgentTools</code>，並且刻意<b>只對外部開放 5 個唯讀工具</b>（全部標註 <code>readOnlyHint: true</code>），不開放寫入工具 <code>add_requirement</code>，兼顧複用與資安邊界。
+</div>
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <div class="card mb-3">
+            <div class="card-header">1. 即時模擬外部 AI 用戶端發送真實 MCP（JSON-RPC 2.0）協定請求</div>
+            <div class="card-body">
+                <p class="small text-muted mb-2">以下按鈕會實際向 <code>POST @McpEndpointUrl</code> 發出符合 MCP 規格的 JSON-RPC 2.0 封包，觀察握手、工具探索與實際呼叫：</p>
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button class="btn btn-sm btn-outline-primary" @onclick="SendInitializeAsync" disabled="@busy">
+                        ① initialize（協定握手）
+                    </button>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="SendToolsListAsync" disabled="@busy">
+                        ② tools/list（自動探索 5 個工具）
+                    </button>
+                    <button class="btn btn-sm btn-outline-success" @onclick="() => SendToolCallAsync(CallListMeetings)" disabled="@busy">
+                        ③ tools/call：list_meetings
+                    </button>
+                    <button class="btn btn-sm btn-outline-success" @onclick="() => SendToolCallAsync(CallGetReq005)" disabled="@busy">
+                        ③ tools/call：get_requirement (REQ-005)
+                    </button>
+                    <button class="btn btn-sm btn-outline-info" @onclick="() => SendToolCallAsync(CallQuerySql)" disabled="@busy">
+                        ③ tools/call：query_sql（統計提出者）
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => SendToolCallAsync(CallSearchRag)" disabled="@busy">
+                        ③ tools/call：search_meetings（RAG）
+                    </button>
+                </div>
+
+                @if (busy)
+                {
+                    <div class="small text-muted"><span class="spinner-border spinner-border-sm me-1"></span>正在透過 HTTP 呼叫 MCP Server…</div>
+                }
+                @if (error is not null)
+                {
+                    <div class="alert alert-danger py-2 small">@error</div>
+                }
+
+                @if (lastRequestJson is not null)
+                {
+                    <div class="mb-3">
+                        <JsonPreview Json="@lastRequestJson" Title="📤 Request（POST /mcp・JSON-RPC 2.0）" Compact="true" MaxHeight="260px" />
+                    </div>
+                }
+
+                @if (lastResponseJson is not null)
+                {
+                    <div>
+                        <JsonPreview Json="@lastResponseJson" Title="@($"📥 Response（HTTP {lastStatusCode}・{lastContentType}・⏱ {lastElapsedMs} ms）")" MaxHeight="520px" />
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-5">
+        <div class="card mb-3">
+            <div class="card-header">2. 外部 IDE / AI 助理連線設定（直接貼上即可使用）</div>
+            <div class="card-body small">
+                <div class="mb-3">
+                    <JsonPreview Json="@VsCodeConfig" Title="VS Code Copilot（.vscode/mcp.json）" DefaultPreview="false" Compact="true" MaxHeight="200px" />
+                </div>
+
+                <div class="mb-3">
+                    <JsonPreview Json="@GenericMcpConfig" Title="Cursor / Antigravity / 其他 MCP Client" DefaultPreview="false" Compact="true" MaxHeight="200px" />
+                </div>
+
+                <div class="alert alert-info py-2 mb-0">
+                    <b>為什麼選 Streamable HTTP（Stateless）而不是舊版 stdio？</b><br />
+                    • <b>免額外開第二支執行檔</b>：直接共用同一個 ASP.NET Core 網站與記憶體/SQLite 狀態。<br />
+                    • <b>雲端／K8s 友善</b>：Stateless 模式可水平擴展多台實例，不綁定單機 Session。<br />
+                    • <b>標準相容</b>：完全符合 MCP 最新 Streamable HTTP 規範（2025-03-26+）。
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">3. Web API vs Function Calling vs MCP 一眼對照</div>
+            <div class="card-body small">
+                <ul class="mb-0 ps-3">
+                    <li class="mb-1"><b>Web API（<code>/api/...</code>）：</b>給前端網頁、App、n8n 呼叫。</li>
+                    <li class="mb-1"><b>Function Calling（<code>AgentTools.cs</code>）：</b>給自家系統裡的 LLM（Gemini）呼叫。</li>
+                    <li><b>MCP Server（<code>/mcp</code>）：</b>包成業界統一標準（JSON-RPC 2.0），讓<b>外部任何 AI</b> 即插即用！</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record ToolCallPreset(string ToolName, object Arguments);
+
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly ToolCallPreset CallListMeetings = new("list_meetings", new { });
+    private static readonly ToolCallPreset CallGetReq005 = new("get_requirement", new { requirementId = "REQ-005" });
+    private static readonly ToolCallPreset CallQuerySql = new("query_sql", new
+    {
+        sql = "SELECT COALESCE(proposer, '(未指定)') AS proposer, COUNT(*) AS total FROM requirements GROUP BY proposer ORDER BY total DESC"
+    });
+    private static readonly ToolCallPreset CallSearchRag = new("search_meetings", new { query = "匯出 Excel 是誰提的", topK = 3 });
+
+    private string McpEndpointUrl => $"{Nav.BaseUri.TrimEnd('/')}/mcp";
+
+    private string VsCodeConfig => $$"""
+        {
+          "servers": {
+            "specpilot": {
+              "type": "http",
+              "url": "{{McpEndpointUrl}}"
+            }
+          }
+        }
+        """;
+
+    private string GenericMcpConfig => $$"""
+        {
+          "mcpServers": {
+            "specpilot": {
+              "url": "{{McpEndpointUrl}}"
+            }
+          }
+        }
+        """;
+
+    private bool busy;
+    private string? error;
+    private string? lastRequestJson;
+    private string? lastResponseJson;
+    private int lastStatusCode;
+    private string? lastContentType;
+    private long lastElapsedMs;
+    private int rpcId;
+
+    private Task SendInitializeAsync() => SendRpcAsync(new
+    {
+        jsonrpc = "2.0",
+        id = ++rpcId,
+        method = "initialize",
+        @params = new
+        {
+            protocolVersion = "2025-03-26",
+            capabilities = new { },
+            clientInfo = new { name = "SpecPilot-BuiltIn-Inspector", version = "1.0.0" }
+        }
+    });
+
+    private Task SendToolsListAsync() => SendRpcAsync(new
+    {
+        jsonrpc = "2.0",
+        id = ++rpcId,
+        method = "tools/list",
+        @params = new { }
+    });
+
+    private Task SendToolCallAsync(ToolCallPreset preset) => SendRpcAsync(new
+    {
+        jsonrpc = "2.0",
+        id = ++rpcId,
+        method = "tools/call",
+        @params = new
+        {
+            name = preset.ToolName,
+            arguments = preset.Arguments
+        }
+    });
+
+    private async Task SendRpcAsync(object payload)
+    {
+        busy = true;
+        error = null;
+        lastRequestJson = JsonSerializer.Serialize(payload, PrettyJson);
+        lastResponseJson = null;
+        StateHasChanged();
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var client = HttpFactory.CreateClient("AgentApi");
+            using var req = new HttpRequestMessage(HttpMethod.Post, McpEndpointUrl)
+            {
+                Content = new StringContent(lastRequestJson, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+
+            using var resp = await client.SendAsync(req);
+            var raw = await resp.Content.ReadAsStringAsync();
+            sw.Stop();
+
+            lastStatusCode = (int)resp.StatusCode;
+            lastContentType = resp.Content.Headers.ContentType?.MediaType ?? "(unknown)";
+            lastElapsedMs = sw.ElapsedMilliseconds;
+            lastResponseJson = FormatMcpResponse(raw);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string FormatMcpResponse(string raw)
+    {
+        // Streamable HTTP 可能回傳 SSE 格式（event: message\ndata: {...}）或直接回傳 JSON
+        var candidate = raw.Trim();
+        var dataLine = candidate.Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.StartsWith("data:", StringComparison.OrdinalIgnoreCase));
+        if (dataLine is not null)
+            candidate = dataLine[5..].Trim();
+
+        try
+        {
+            using var doc = JsonDocument.Parse(candidate);
+            return JsonSerializer.Serialize(doc.RootElement, PrettyJson);
+        }
+        catch
+        {
+            return raw;
+        }
+    }
+}

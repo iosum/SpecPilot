@@ -1,0 +1,365 @@
+@page "/requirements"
+@rendermode InteractiveServer
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject DemoDataRepository Repo
+@inject RequirementStore Store
+@inject RequirementExtractor Extractor
+@inject ConflictDetector Detector
+
+<PageTitle>需求庫與衝突偵測 - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">📋 需求庫與重複／衝突偵測（F3 + F6）</h1>
+<p class="text-muted">兩階段 AI 比對：先用 Embedding 粗篩出最相近的 Top-3 既有需求，達門檻（≥ @ConflictDetector.CandidateSimilarityThreshold.ToString("0.00")）才交給 LLM 精判「衝突 / 重複 / 無關」，最後由人工決定入庫方式。</p>
+
+<div class="card mb-3">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between">
+        <div>
+            <div class="fw-semibold">🗄️ 正式需求庫：目前共 <b>@Store.Requirements.Count</b> 條需求</div>
+            <div class="small text-muted">
+                持久化於 <code>App_Data/requirements-store.json</code>。建議先按「載入前置需求（M01 + M02）」，再對 <b>M05（錄音）</b> 測衝突（REQ-005）或對 <b>M03v2</b> 測重複（REQ-002）。
+            </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-outline-primary btn-sm" @onclick="SeedBaselineAsync" disabled="@busy">
+                📥 載入前置需求（M01 + M02）
+            </button>
+            <button class="btn btn-outline-danger btn-sm" @onclick="ClearStoreAsync" disabled="@(busy || Store.Requirements.Count == 0)">
+                🗑️ 清空需求庫
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-body d-flex flex-wrap gap-2 align-items-end">
+        <div>
+            <label class="form-label small fw-semibold mb-1">選擇要匯入比對的新會議</label>
+            <select class="form-select" @bind="selectedDocId" disabled="@busy">
+                @foreach (var d in Repo.Documents.Where(d => d.SupersededBy is null))
+                {
+                    <option value="@d.Id">@d.Id・@d.Date・@d.Title</option>
+                }
+            </select>
+        </div>
+        <button class="btn btn-primary" @onclick="ExtractAndDetectAsync" disabled="@busy">
+            @if (busy)
+            {
+                <span class="spinner-border spinner-border-sm me-1"></span><span>@busyMessage</span>
+            }
+            else
+            {
+                <span>▶ 萃取並執行重複／衝突偵測</span>
+            }
+        </button>
+    </div>
+</div>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger"><b>發生錯誤：</b>@error</div>
+}
+@if (statusMessage is not null)
+{
+    <div class="alert alert-success py-2 small">✅ @statusMessage</div>
+}
+
+@if (detected.Count > 0)
+{
+    var pendingCount = detected.Count(d => d.ReviewState == "pending");
+    <div class="mb-4">
+        <h2 class="h5 mb-2">🔔 步驟 2：待審核候選需求（來自 @lastDocId，待處理 @pendingCount / @detected.Count）</h2>
+        @for (var i = 0; i < detected.Count; i++)
+        {
+            var idx = i;
+            var item = detected[idx];
+            var rel = item.Judgment.Relation.ToLowerInvariant();
+            var cardBorder = rel switch
+            {
+                "conflict" => "border-warning border-2",
+                "duplicate" => "border-info border-2",
+                _ => "border-secondary-subtle"
+            };
+            var headerBg = rel switch
+            {
+                "conflict" => "bg-warning-subtle",
+                "duplicate" => "bg-info-subtle",
+                _ => "bg-light"
+            };
+            var badgeText = rel switch
+            {
+                "conflict" => "🔀 可能的需求變更／衝突",
+                "duplicate" => "👯 可能的重複需求",
+                _ => "🆕 全新候選需求"
+            };
+            var matched = item.Judgment.MatchedRequirementId is not null
+                ? Store.Requirements.FirstOrDefault(r => r.Id.Equals(item.Judgment.MatchedRequirementId, StringComparison.OrdinalIgnoreCase))
+                : null;
+
+            <div class="card mb-2 @cardBorder @(item.ReviewState != "pending" ? "opacity-75" : "")">
+                <div class="card-header @headerBg d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold">@badgeText：@item.Candidate.Title</span>
+                    <span class="small">
+                        @if (item.CalledLlm)
+                        {
+                            <span class="badge text-bg-primary">Embedding 粗篩 → LLM 精判</span>
+                        }
+                        else
+                        {
+                            <span class="badge text-bg-secondary">低於門檻・省掉 LLM</span>
+                        }
+                        @if (item.ReviewState != "pending")
+                        {
+                            <span class="badge text-bg-success ms-1">已處理（@item.ReviewState）</span>
+                        }
+                    </span>
+                </div>
+                <div class="card-body">
+                    @if (matched is not null)
+                    {
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-6">
+                                <div class="p-2 rounded bg-light border h-100">
+                                    <div class="small text-muted">既有需求 <b>@matched.Id</b></div>
+                                    <div class="fw-semibold">@matched.Title</div>
+                                    <div class="small text-muted">@matched.Description</div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="p-2 rounded bg-light border h-100">
+                                    <div class="small text-muted">新候選需求（來自 @item.SourceDocId，提出者：@(item.Candidate.Proposer ?? "會議決議")）</div>
+                                    <div class="fw-semibold">@item.Candidate.Title</div>
+                                    <div class="small text-muted">@item.Candidate.Description</div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="mb-1">@item.Candidate.Description</p>
+                        <div class="small text-muted mb-2">提出者：@(item.Candidate.Proposer ?? "會議決議")・原文：「@item.Candidate.SourceQuote」</div>
+                    }
+
+                    <div class="small mb-2">
+                        <b>🤖 AI 判斷理由：</b>@item.Judgment.Reason
+                        @if (!string.IsNullOrWhiteSpace(item.Judgment.SuggestedAction))
+                        {
+                            <span class="ms-2 text-primary">（建議：@item.Judgment.SuggestedAction）</span>
+                        }
+                    </div>
+
+                    @if (item.TopSimilar.Count > 0)
+                    {
+                        <div class="small text-muted mb-2">
+                            向量粗篩 Top-3：
+                            @foreach (var s in item.TopSimilar)
+                            {
+                                <span class="badge text-bg-light border me-1">@s.RequirementId（@s.Score.ToString("0.00")）@s.Title</span>
+                            }
+                        </div>
+                    }
+
+                    @if (item.ReviewState == "pending")
+                    {
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            @if (rel == "conflict" && matched is not null)
+                            {
+                                <button class="btn btn-warning btn-sm" @onclick="() => RecordChangeAsync(idx)" disabled="@busy">🔀 建立變更紀錄（關聯 @matched.Id）</button>
+                                <button class="btn btn-outline-primary btn-sm" @onclick="() => AcceptNewAsync(idx)" disabled="@busy">仍建立為獨立新需求</button>
+                            }
+                            else if (rel == "duplicate" && matched is not null)
+                            {
+                                <button class="btn btn-info btn-sm" @onclick="() => MergeDuplicateAsync(idx)" disabled="@busy">👯 合併至 @matched.Id</button>
+                                <button class="btn btn-outline-primary btn-sm" @onclick="() => AcceptNewAsync(idx)" disabled="@busy">仍建立為新需求</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-success btn-sm" @onclick="() => AcceptNewAsync(idx)" disabled="@busy">✅ 確認入庫</button>
+                            }
+                            <button class="btn btn-outline-secondary btn-sm" @onclick="() => IgnoreCandidate(idx)" disabled="@busy">忽略</button>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+}
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+    <h2 class="h5 mb-0">📚 正式需求庫（@FilteredRequirements.Count）</h2>
+    <input class="form-control form-control-sm" style="width: 240px" placeholder="搜尋編號、標題、提出者…" @bind="filter" @bind:event="oninput" />
+</div>
+
+<div class="card">
+    <div class="card-body p-0">
+        @if (FilteredRequirements.Count == 0)
+        {
+            <div class="p-3 text-muted small">目前沒有需求。點上方「載入前置需求（M01 + M02）」或從任一會議萃取後確認入庫。</div>
+        }
+        else
+        {
+            <table class="table table-sm mb-0 align-top small">
+                <thead><tr><th>編號</th><th>需求標題與說明</th><th>提出者</th><th>來源</th><th>變更／合併紀錄</th></tr></thead>
+                <tbody>
+                    @foreach (var r in FilteredRequirements)
+                    {
+                        <tr>
+                            <td class="fw-bold text-nowrap">@r.Id</td>
+                            <td>
+                                <div class="fw-semibold">@r.Title</div>
+                                @if (r.Description != r.Title)
+                                {
+                                    <div class="text-muted" style="white-space: pre-wrap;">@r.Description</div>
+                                }
+                            </td>
+                            <td class="text-nowrap">@(string.IsNullOrWhiteSpace(r.Proposer) ? "會議決議" : r.Proposer)</td>
+                            <td class="text-nowrap">
+                                @foreach (var s in r.Sources)
+                                {
+                                    <span class="badge text-bg-light border me-1" title="@s.Quote">@s.DocId</span>
+                                }
+                            </td>
+                            <td>
+                                @if (r.History.Count == 0)
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                                else
+                                {
+                                    @foreach (var h in r.History)
+                                    {
+                                        <div class="mb-1">
+                                            <span class="badge @(h.ChangeType == "conflict" ? "text-bg-warning" : "text-bg-info")">@(h.ChangeType == "conflict" ? "變更" : "合併")</span>
+                                            @h.Summary
+                                        </div>
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+@code {
+    private string selectedDocId = "M05";
+    private string lastDocId = "";
+    private string filter = "";
+    private bool busy;
+    private string busyMessage = "";
+    private string? error;
+    private string? statusMessage;
+    private List<DetectedCandidate> detected = [];
+
+    private IReadOnlyList<StoredRequirement> FilteredRequirements =>
+        string.IsNullOrWhiteSpace(filter)
+            ? Store.Requirements
+            : Store.Requirements.Where(r =>
+                r.Id.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                r.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                (r.Proposer?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+
+    private async Task SeedBaselineAsync()
+    {
+        busy = true; busyMessage = "建立基準需求向量中…"; error = null; statusMessage = null;
+        try
+        {
+            var count = await Store.SeedFromBaselineAsync(["M01", "M02"]);
+            detected.Clear();
+            statusMessage = $"已載入 M01 + M02 的 {count} 條前置需求（REQ-001～REQ-010）並建好向量！現在可以對 M05 測試衝突偵測，或對 M03v2 測試重複偵測。";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task ClearStoreAsync()
+    {
+        busy = true; error = null; statusMessage = null;
+        try
+        {
+            await Store.ClearAsync();
+            detected.Clear();
+            statusMessage = "已清空需求庫。";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task ExtractAndDetectAsync()
+    {
+        busy = true; error = null; statusMessage = null; detected.Clear();
+        try
+        {
+            busyMessage = $"步驟 1/2：正在萃取 {selectedDocId} 候選需求…";
+            StateHasChanged();
+            var run = await Extractor.ExtractAsync(selectedDocId);
+
+            busyMessage = $"步驟 2/2：比對 {run.Result.Requirements.Count} 條候選需求（Embedding 粗篩 → LLM 精判）…";
+            StateHasChanged();
+            var results = await Detector.DetectAsync(run.Result.Requirements, selectedDocId);
+            detected = results.ToList();
+            lastDocId = selectedDocId;
+
+            var conflicts = detected.Count(d => d.Judgment.Relation.Equals("conflict", StringComparison.OrdinalIgnoreCase));
+            var dups = detected.Count(d => d.Judgment.Relation.Equals("duplicate", StringComparison.OrdinalIgnoreCase));
+            var skippedLlm = detected.Count(d => !d.CalledLlm);
+            statusMessage = $"完成！從 {selectedDocId} 萃出 {detected.Count} 條候選需求：偵測到 {conflicts} 條衝突、{dups} 條重複（其中 {skippedLlm} 條相似度低於門檻，直接省掉 LLM 呼叫）。";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task AcceptNewAsync(int idx)
+    {
+        busy = true; error = null;
+        try
+        {
+            var added = await Store.AddNewAsync(detected[idx].Candidate, detected[idx].SourceDocId);
+            detected[idx] = detected[idx] with { ReviewState = $"已入庫 {added.Id}" };
+            statusMessage = $"已新增正式需求 {added.Id}：{added.Title}";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task MergeDuplicateAsync(int idx)
+    {
+        busy = true; error = null;
+        try
+        {
+            var item = detected[idx];
+            var merged = await Store.MergeIntoExistingAsync(item.Judgment.MatchedRequirementId!, item.Candidate, item.SourceDocId, item.Judgment.Reason);
+            if (merged is not null)
+            {
+                detected[idx] = item with { ReviewState = $"已合併至 {merged.Id}" };
+                statusMessage = $"已將重複需求合併至 {merged.Id}（未新建重複編號）";
+            }
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task RecordChangeAsync(int idx)
+    {
+        busy = true; error = null;
+        try
+        {
+            var item = detected[idx];
+            var added = await Store.RecordChangeAsync(item.Judgment.MatchedRequirementId!, item.Candidate, item.SourceDocId, item.Judgment.Reason);
+            if (added is not null)
+            {
+                detected[idx] = item with { ReviewState = $"已建立變更 {added.Id}" };
+                statusMessage = $"已建立變更需求 {added.Id}，並於既有需求 {item.Judgment.MatchedRequirementId} 留下變更紀錄。";
+            }
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private void IgnoreCandidate(int idx)
+    {
+        detected[idx] = detected[idx] with { ReviewState = "已忽略" };
+    }
+}

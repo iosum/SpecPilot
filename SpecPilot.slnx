@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SpecPilot.Web/SpecPilot.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SpecPilot.Tests/SpecPilot.Tests.csproj" />
+  </Folder>
+</Solution>

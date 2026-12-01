@@ -1,0 +1,254 @@
+@page "/usage"
+@rendermode InteractiveServer
+@using System.Text.Json
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject UsageTracker Tracker
+@inject SystemHealthService HealthService
+
+<PageTitle>設定、用量監控與健康檢查 - SpecPilot</PageTitle>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h1 class="h3 mb-1">📊 F14 設定、AI 用量儀表板與健康檢查（LLMOps）</h1>
+        <p class="text-muted mb-0">集中追蹤全站每一次 Chat、Embedding、Agent、音訊 STT 與 0-Token Guardrail 攔截的 Token、延遲與預估費用，並提供 <code>GET /health</code> 維運探針。</p>
+    </div>
+    <div class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-primary" @onclick="Refresh">🔄 重新整理</button>
+        <button class="btn btn-sm btn-outline-danger" @onclick="ClearUsage" disabled="@(summary.TotalCalls == 0)">🗑️ 清空帳本</button>
+    </div>
+</div>
+
+@if (health is not null)
+{
+    var overallClass = health.Status switch
+    {
+        "Healthy" => "border-success",
+        "Degraded" => "border-warning",
+        _ => "border-danger"
+    };
+    var overallBadge = health.Status switch
+    {
+        "Healthy" => "text-bg-success",
+        "Degraded" => "text-bg-warning",
+        _ => "text-bg-danger"
+    };
+
+    <div class="card mb-3 @overallClass">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span>
+                🩺 系統健康狀態（<code>GET /health</code>）
+                <span class="badge @overallBadge ms-1">@health.Status</span>
+            </span>
+            <span class="small text-muted">
+                運作時間：@health.Uptime・供應商：<b>@health.ActiveProvider</b>・主力：<code>@health.PrimaryModel</code>・Embedding：<code>@health.EmbeddingModel</code>
+            </span>
+        </div>
+        <div class="card-body">
+            <div class="row g-2 mb-2">
+                @foreach (var c in health.Checks)
+                {
+                    var badge = c.Status == "Healthy" ? "text-bg-success" : c.Status == "Degraded" ? "text-bg-warning" : "text-bg-danger";
+                    <div class="col-md-6 col-xl-4">
+                        <div class="border rounded p-2 h-100 bg-light">
+                            <div class="d-flex justify-content-between align-items-center small mb-1">
+                                <span class="fw-semibold">@c.Name</span>
+                                <span class="badge @badge">@c.Status</span>
+                            </div>
+                            <div class="small text-muted">@c.Detail</div>
+                        </div>
+                    </div>
+                }
+            </div>
+            <details class="small">
+                <summary class="text-muted">查看 <code>/health</code> 回傳內容與模型備援鏈（@string.Join(" → ", new[] { health.PrimaryModel }.Concat(health.FallbackModels))）</summary>
+                <div class="mt-2">
+                    <JsonPreview Json="@healthJson" Title="GET /health" Compact="true" MaxHeight="260px" />
+                </div>
+            </details>
+        </div>
+    </div>
+}
+
+<div class="row g-3 mb-3 text-center">
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card card-body py-2 h-100">
+            <div class="metric">@summary.TotalCalls</div>
+            <div class="small text-muted">總追蹤次數（成功 @summary.SucceededCalls / 失敗 @summary.FailedCalls）</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card card-body py-2 h-100">
+            <div class="metric">@((summary.TotalInputTokens + summary.TotalOutputTokens).ToString("N0"))</div>
+            <div class="small text-muted">總 Tokens（入 @summary.TotalInputTokens.ToString("N0") / 出 @summary.TotalOutputTokens.ToString("N0")）</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card card-body py-2 h-100">
+            <div class="metric text-success">$@summary.TotalEstimatedCostUsd.ToString("0.0000")</div>
+            <div class="small text-muted">預估費用 USD（約 NT$@summary.TotalEstimatedCostTwd.ToString("0.00")）</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card card-body py-2 h-100">
+            <div class="metric">@summary.AvgElapsedMs ms</div>
+            <div class="small text-muted">平均延遲（P95：@summary.P95ElapsedMs ms）</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card card-body py-2 h-100">
+            <div class="metric text-info">@summary.GuardrailSavedCalls</div>
+            <div class="small text-muted">🛡️ Guardrail 0-Token 攔截省下</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <div class="card card-body py-2 h-100">
+            <div class="metric text-warning">@summary.FallbackCalls</div>
+            <div class="small text-muted">⚡ 429/503 自動降級備援次數</div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">📂 依功能分類統計</div>
+            <div class="card-body p-0">
+                @if (summary.ByCategory.Count == 0)
+                {
+                    <div class="p-3 text-muted small">尚無 AI 呼叫紀錄。前往「需求萃取」、「RAG 問答」、「AI 助理」或「自動化 (n8n)」操作一次後，按右上角「重新整理」即可看到即時統計！</div>
+                }
+                else
+                {
+                    <table class="table table-sm mb-0 small align-middle">
+                        <thead class="table-light"><tr><th>分類</th><th>次數</th><th>輸入 / 輸出 Tokens</th><th>平均延遲</th><th>預估 USD</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in summary.ByCategory)
+                            {
+                                <tr>
+                                    <td class="fw-semibold">@r.Key</td>
+                                    <td>@r.CallCount</td>
+                                    <td class="font-monospace">@r.InputTokens.ToString("N0") / @r.OutputTokens.ToString("N0")</td>
+                                    <td>@r.AvgElapsedMs ms</td>
+                                    <td class="font-monospace">$@r.EstimatedCostUsd.ToString("0.00000")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">🧠 依模型統計</div>
+            <div class="card-body p-0">
+                @if (summary.ByModel.Count == 0)
+                {
+                    <div class="p-3 text-muted small">尚無模型用量資料。</div>
+                }
+                else
+                {
+                    <table class="table table-sm mb-0 small align-middle">
+                        <thead class="table-light"><tr><th>模型</th><th>次數</th><th>總 Tokens</th><th>平均延遲</th><th>預估 USD</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in summary.ByModel)
+                            {
+                                <tr>
+                                    <td class="font-monospace fw-semibold">@r.Key</td>
+                                    <td>@r.CallCount</td>
+                                    <td class="font-monospace">@((r.InputTokens + r.OutputTokens).ToString("N0"))</td>
+                                    <td>@r.AvgElapsedMs ms</td>
+                                    <td class="font-monospace">$@r.EstimatedCostUsd.ToString("0.00000")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>🔎 最近呼叫追蹤明細（Trace Ledger，最近 @summary.RecentEntries.Count 筆）</span>
+        <span class="small text-muted">音訊累計轉錄：@summary.TotalAudioSeconds.ToString("0.0") 秒・持久化於 <code>App_Data/usage-ledger.json</code></span>
+    </div>
+    <div class="card-body p-0">
+        @if (summary.RecentEntries.Count == 0)
+        {
+            <div class="p-3 text-muted small">目前沒有追蹤紀錄。</div>
+        }
+        else
+        {
+            <div class="table-responsive" style="max-height: 460px; overflow: auto;">
+                <table class="table table-sm table-striped mb-0 small align-middle">
+                    <thead class="table-light">
+                        <tr><th>TraceId</th><th>時間</th><th>分類</th><th>模型</th><th>Tokens (入/出)</th><th>耗時</th><th>預估 USD</th><th>狀態</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var e in summary.RecentEntries)
+                        {
+                            <tr class="@(!e.Succeeded ? "table-danger" : e.UsedFallback ? "table-warning" : "")">
+                                <td class="font-monospace text-nowrap">@e.TraceId</td>
+                                <td class="text-nowrap">@e.Timestamp.ToString("HH:mm:ss")</td>
+                                <td><span class="badge text-bg-light border text-dark">@e.Category</span></td>
+                                <td class="font-monospace">@e.Model</td>
+                                <td class="font-monospace text-nowrap">@e.InputTokens.ToString("N0") / @e.OutputTokens.ToString("N0")</td>
+                                <td class="text-nowrap">@e.ElapsedMs ms</td>
+                                <td class="font-monospace">$@e.EstimatedCostUsd.ToString("0.00000")</td>
+                                <td>
+                                    @if (!e.Succeeded)
+                                    {
+                                        <span class="badge text-bg-danger me-1">失敗</span>
+                                    }
+                                    else if (e.UsedFallback)
+                                    {
+                                        <span class="badge text-bg-warning me-1">Fallback</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge text-bg-success me-1">OK</span>
+                                    }
+                                    <span class="text-muted">@e.StatusNote</span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private UsageSummary summary = default!;
+    private HealthCheckReport? health;
+    private string healthJson = "{}";
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        summary = Tracker.GetSummary();
+        health = HealthService.Check();
+        healthJson = JsonSerializer.Serialize(health, PrettyJson);
+    }
+
+    private void ClearUsage()
+    {
+        Tracker.Clear();
+        Refresh();
+    }
+}

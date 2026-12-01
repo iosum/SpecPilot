@@ -1,0 +1,13 @@
+{
+  "description": "示範資料中的文件清單。input 是系統要處理的原始檔；text 是用來比對的標準文字（掃描檔、白板照片、錄音的正確內容）。",
+  "documents": {
+    "M01": { "title": "專案啟動會議", "date": "2026-03-02", "format": "markdown", "input": "meetings/M01_2026-03-02_kickoff.md", "text": "meetings/M01_2026-03-02_kickoff.md" },
+    "M02": { "title": "需求訪談：請購簽核流程", "date": "2026-03-12", "format": "markdown", "input": "meetings/M02_2026-03-12_approval-flow-workshop.md", "text": "meetings/M02_2026-03-12_approval-flow-workshop.md" },
+    "W01": { "title": "需求訪談白板照片", "date": "2026-03-12", "format": "image", "input": "meetings/W01_2026-03-12_whiteboard.jpg", "text": "source/W01_whiteboard_source.txt", "related": "M02" },
+    "M03v1": { "title": "畫面確認會議 v1", "date": "2026-03-19", "format": "markdown", "version": 1, "input": "meetings/M03_2026-03-19_ui-review_v1.md", "text": "meetings/M03_2026-03-19_ui-review_v1.md" },
+    "M03v2": { "title": "畫面確認會議 v2（修訂版）", "date": "2026-03-19", "format": "markdown", "version": 2, "supersedes": "M03v1", "input": "meetings/M03_2026-03-19_ui-review_v2.md", "text": "meetings/M03_2026-03-19_ui-review_v2.md" },
+    "M04": { "title": "財務與 ERP 整合會議（掃描檔）", "date": "2026-03-26", "format": "scanned_pdf", "input": "meetings/M04_2026-03-26_finance-erp_scanned.pdf", "text": "source/M04_scan_source.txt" },
+    "M05": { "title": "簽核層級調整討論（錄音）", "date": "2026-04-09", "format": "audio", "input": "meetings/M05_2026-04-09_approval-level-change_recording.mp3", "text": "source/M05_audio_script.json", "transcript": "source/M05_transcript_golden.json" }
+  },
+  "upload_order": ["M01", "M02", "W01", "M03v1", "M03v2", "M04", "M05"]
+}

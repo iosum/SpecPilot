@@ -1,0 +1,213 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using SpecPilot.Web.Models
+@using SpecPilot.Web.Services
+@inject DemoDataRepository Repo
+@inject RequirementExtractor Extractor
+
+<PageTitle>需求萃取 - SpecPilot</PageTitle>
+
+<h1 class="h3 mb-1">📝 需求萃取</h1>
+<p class="text-muted">選一份會議紀錄，讓 LLM 產生摘要、候選需求、排除內容與待辦事項，再用程式驗證，並與標準答案比對。</p>
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+    <select class="form-select w-auto" @bind="selectedId" @bind:after="ResetRun" disabled="@busy">
+        @foreach (var d in Repo.Documents)
+        {
+            <option value="@d.Id">@d.Id・@d.Date・@d.Title</option>
+        }
+    </select>
+    <button class="btn btn-primary" @onclick="RunAsync" disabled="@busy">
+        @if (busy)
+        {
+            <span class="spinner-border spinner-border-sm me-1"></span><span>萃取中…</span>
+        }
+        else
+        {
+            <span>▶ 執行萃取</span>
+        }
+    </button>
+</div>
+
+@if (SelectedDoc.Note is not null)
+{
+    <div class="alert alert-warning py-2 d-flex justify-content-between align-items-center">
+        <span>⚠️ @SelectedDoc.Note</span>
+        @if (SelectedDoc.Format is "image" or "scanned_pdf")
+        {
+            <a class="btn btn-sm btn-warning" href="ocr">前往 OCR 辨識 →</a>
+        }
+        else if (SelectedDoc.Format == "audio")
+        {
+            <a class="btn btn-sm btn-warning" href="audio">前往錄音轉文字 →</a>
+        }
+    </div>
+}
+@if (error is not null)
+{
+    <div class="alert alert-danger"><b>發生錯誤：</b>@error</div>
+}
+
+<div class="row g-3">
+    <div class="col-xl-4">
+        <div class="card h-100">
+            <div class="card-header">📄 原始會議紀錄（送給 LLM 的內容）</div>
+            <div class="card-body"><MarkdownPreview Content="@SelectedDoc.Text" Compact="true" MaxHeight="72vh" /></div>
+        </div>
+    </div>
+
+    <div class="col-xl-8">
+        @if (run is null)
+        {
+            <div class="card"><div class="card-body text-muted">按「執行萃取」開始。一次萃取大約需要 5～20 秒。</div></div>
+        }
+        else
+        {
+            var ev = run.Evaluation;
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                <span class="badge text-bg-secondary">🧠 @run.Model</span>
+                <span class="badge text-bg-secondary">⏱ @run.Elapsed.TotalSeconds.ToString("0.0") 秒</span>
+                <span class="badge text-bg-secondary">📥 輸入 @(run.InputTokens?.ToString("N0") ?? "?") tokens</span>
+                <span class="badge text-bg-secondary">📤 輸出 @(run.OutputTokens?.ToString("N0") ?? "?") tokens</span>
+            </div>
+
+            <div class="card mb-3 border-primary">
+                <div class="card-header bg-primary-subtle">📊 Eval：與標準答案比對</div>
+                <div class="card-body">
+                    <div class="row text-center mb-2">
+                        <div class="col">
+                            <div class="metric">@ev.Recall.ToString("P0")</div>
+                            <div class="text-muted small">召回率（標準答案 @ev.ExpectedIds.Count 條，找到 @ev.MatchedIds.Count 條）</div>
+                        </div>
+                        <div class="col">
+                            <div class="metric">@ev.Precision.ToString("P0")</div>
+                            <div class="text-muted small">精確率（萃取 @ev.Extracted 條，對應到標準答案 @ev.CorrectExtracted 條）</div>
+                        </div>
+                    </div>
+                    @if (ev.MissedIds.Count > 0)
+                    {
+                        <div class="small"><b>❌ 漏掉的需求：</b>@string.Join("、", ev.MissedIds.Select(id => $"{id} {GoldenTitle(id)}"))</div>
+                    }
+                    @if (ev.NotInGolden.Count > 0)
+                    {
+                        <div class="small"><b>❓ 標準答案中沒有（需人工判斷）：</b>@string.Join("、", ev.NotInGolden)</div>
+                    }
+                    @if (ev.NonRequirementHits.Count > 0)
+                    {
+                        <div class="small text-danger"><b>🚫 誤把不該萃取的內容當成需求：</b>@string.Join("、", ev.NonRequirementHits)</div>
+                    }
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">📌 重點摘要</div>
+                <div class="card-body">
+                    <ul class="mb-0">
+                        @foreach (var s in run.Result.Summary)
+                        {
+                            <li>@s</li>
+                        }
+                    </ul>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">📋 候選需求（@run.Requirements.Count）</div>
+                <div class="card-body p-0">
+                    <table class="table table-sm mb-0 align-top">
+                        <thead><tr><th>需求</th><th>提出者</th><th>引用原文</th><th>程式驗證</th><th>對應標準答案</th></tr></thead>
+                        <tbody>
+                            @foreach (var v in run.Requirements)
+                            {
+                                <tr>
+                                    <td><b>@v.Item.Title</b><div class="small text-muted">@v.Item.Description</div></td>
+                                    <td class="text-nowrap">@(string.IsNullOrWhiteSpace(v.Item.Proposer) ? "會議決議" : v.Item.Proposer)</td>
+                                    <td class="quote">「@v.Item.SourceQuote」</td>
+                                    <td class="text-nowrap small">
+                                        @(v.QuoteFound ? "✅ 原文存在" : "⚠️ 找不到原文")<br />
+                                        @(v.ProposerValid ? "✅ 專案成員" : "⚠️ 非專案成員")
+                                    </td>
+                                    <td class="small">@(v.MatchedGoldenId is null ? "—" : $"{v.MatchedGoldenId} {GoldenTitle(v.MatchedGoldenId)}")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-lg-6">
+                    <div class="card h-100">
+                        <div class="card-header">🚫 AI 判斷不是需求的內容（@run.Result.Excluded.Count）</div>
+                        <div class="card-body">
+                            @foreach (var x in run.Result.Excluded)
+                            {
+                                <div class="mb-2"><span class="badge text-bg-light border">@x.Reason</span> <span class="quote">「@x.Quote」</span></div>
+                            }
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-6">
+                    <div class="card h-100">
+                        <div class="card-header">✅ 待辦事項（@run.Result.ActionItems.Count）</div>
+                        <div class="card-body p-0">
+                            <table class="table table-sm mb-0">
+                                <thead><tr><th>工作</th><th>負責人</th><th>期限</th></tr></thead>
+                                <tbody>
+                                    @foreach (var a in run.Result.ActionItems)
+                                    {
+                                        <tr><td>@a.Task</td><td class="text-nowrap">@a.Owner</td><td class="text-nowrap">@a.Due</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">🔍 背後實際發生了什麼（學習用）</div>
+                <div class="card-body">
+                    <details class="mb-2"><summary>① System Prompt（規則）</summary><div class="mt-2"><MarkdownPreview Content="@run.SystemPrompt" Compact="true" MaxHeight="320px" /></div></details>
+                    <details class="mb-2"><summary>② User Prompt（這次的資料）</summary><div class="mt-2"><MarkdownPreview Content="@run.UserPrompt" Compact="true" MaxHeight="320px" /></div></details>
+                    <details><summary>③ 模型回傳的 JSON（Structured Output）</summary><div class="mt-2"><JsonPreview Json="@run.RawResponse" Title="Structured Output JSON" MaxHeight="420px" /></div></details>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private string selectedId = "M01";
+    private bool busy;
+    private string? error;
+    private ExtractionRun? run;
+
+    private DemoDocument SelectedDoc => Repo.Get(selectedId);
+
+    private string GoldenTitle(string id) => Repo.GoldenRequirements.FirstOrDefault(g => g.Id == id)?.Title ?? "";
+
+    private void ResetRun()
+    {
+        run = null;
+        error = null;
+    }
+
+    private async Task RunAsync()
+    {
+        busy = true;
+        ResetRun();
+        try
+        {
+            run = await Extractor.ExtractAsync(selectedId);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
