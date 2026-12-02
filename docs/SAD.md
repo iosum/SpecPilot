@@ -6,7 +6,7 @@
 | **文件版本** | v1.0（對應實作版本 SPEC v0.3，F1～F19 全數完工） |
 | **技術堆疊** | .NET 10 / ASP.NET Core Blazor Server + Minimal API、SQLite、`Microsoft.Extensions.AI`、`ModelContextProtocol.AspNetCore`、FFmpeg、PdfPig、Docker / Kubernetes |
 | **即時 API 規格** | `GET /openapi/v1.json`（OpenAPI 3.1）與互動檢視頁 `/api-docs` |
-| **配套文件** | [README.md](../README.md)、[UAT_PLAN.md](UAT_PLAN.md)、[QA.md](../QA.md) |
+| **配套文件** | [README.md](../README.md)、[UAT_PLAN.md](UAT_PLAN.md)、[CODE_REVIEW_CHECKLIST.md](CODE_REVIEW_CHECKLIST.md)、[RUNBOOK.md](RUNBOOK.md) |
 
 ---
 

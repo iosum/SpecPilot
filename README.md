@@ -5,10 +5,10 @@
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![xUnit Tests](https://img.shields.io/badge/xUnit_Tests-41_Passed-2ea44f)
 
-會議紀錄 → 需求追溯小幫手（To B AI 工程求職作品集 Side Project，純 C# / ASP.NET Core .NET 10）。
+會議紀錄 → 需求追溯 AI 知識庫小幫手（純 C# / ASP.NET Core .NET 10）。
 
 > 🚀 **免安裝線上互動原型（GitHub Pages，免 API Key）：** [**立即開啟 SpecPilot Interactive Demo →**](https://iosum.github.io/SpecPilot/)
-> 📐 **系統分析與架構文件：** [SAD.md](docs/SAD.md) ｜ [UAT_PLAN.md](docs/UAT_PLAN.md) ｜ [CODE_REVIEW_CHECKLIST.md](docs/CODE_REVIEW_CHECKLIST.md) ｜ [RUNBOOK.md](docs/RUNBOOK.md) ｜ [面試與 Demo 指南](docs/INTERVIEW_GUIDE.md)
+> 📐 **系統分析與架構文件：** [SAD.md](docs/SAD.md) ｜ [UAT_PLAN.md](docs/UAT_PLAN.md) ｜ [CODE_REVIEW_CHECKLIST.md](docs/CODE_REVIEW_CHECKLIST.md) ｜ [RUNBOOK.md](docs/RUNBOOK.md)
 
 ## 專案結構
 
@@ -16,7 +16,7 @@
 |---|---|
 | `src/SpecPilot.Web` | ASP.NET Core Blazor Web App（.NET 10，支援 Windows 本機與 Linux Docker 跨平台建置） |
 | `tests/SpecPilot.Tests` | xUnit 單元測試專案（41 項 0-Token 測試：安全鎖、Guardrail、Diff、切音、費用與 XSS 防護） |
-| `docs` | 正式文件包：[SAD.md](docs/SAD.md)（架構圖/流程圖/ERD/時序圖/Use Case/ADR）、[UAT_PLAN.md](docs/UAT_PLAN.md)、[CODE_REVIEW_CHECKLIST.md](docs/CODE_REVIEW_CHECKLIST.md)、[RUNBOOK.md](docs/RUNBOOK.md)、[INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md) |
+| `docs` | 正式文件包：[SAD.md](docs/SAD.md)（架構圖/流程圖/ERD/時序圖/Use Case/ADR）、[UAT_PLAN.md](docs/UAT_PLAN.md)、[CODE_REVIEW_CHECKLIST.md](docs/CODE_REVIEW_CHECKLIST.md)、[RUNBOOK.md](docs/RUNBOOK.md) |
 | `n8n` | 可直接匯入 n8n 的 Email 自動匯入 Workflow JSON |
 | `Dockerfile` / `docker-compose.yml` | 多階段 Linux 容器建置（含 FFmpeg ＋ poppler-utils ＋ `/health` 探針）與一鍵啟動 |
 | `k8s` | Kubernetes 部署範例（Deployment / Service / Secret 範本 / PVC / Liveness & Readiness Probe） |
@@ -97,4 +97,4 @@ dotnet test SpecPilot.slnx
 
 > ✅ **SPEC v0.3 全部 19 項功能（F1～F19）已完成！**
 
-待辦想法請見 [TODO.md](TODO.md)，開發與面試觀念整理請見 [QA.md](QA.md)。
+後續延伸與待辦事項請見 [TODO.md](TODO.md)。

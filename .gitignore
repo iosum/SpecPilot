@@ -493,3 +493,7 @@ k8s/secret.yaml
 *.db
 *.db-shm
 *.db-wal
+
+# Personal study & interview prep notes (keep locally, do not push to public GitHub)
+QA.md
+docs/INTERVIEW_GUIDE.md
