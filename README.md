@@ -1,6 +1,14 @@
 # SpecPilot
 
-會議紀錄 → 需求追溯小幫手（求職作品集 Side Project）。
+[![SpecPilot CI](https://github.com/iosum/SpecPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/iosum/SpecPilot/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-0d6efd?logo=githubpages&logoColor=white)](https://iosum.github.io/SpecPilot/)
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
+![xUnit Tests](https://img.shields.io/badge/xUnit_Tests-41_Passed-2ea44f)
+
+會議紀錄 → 需求追溯小幫手（To B AI 工程求職作品集 Side Project，純 C# / ASP.NET Core .NET 10）。
+
+> 🚀 **免安裝線上互動原型（GitHub Pages，免 API Key）：** [**立即開啟 SpecPilot Interactive Demo →**](https://iosum.github.io/SpecPilot/)
+> 📐 **系統分析與架構文件：** [SAD.md](docs/SAD.md) ｜ [UAT_PLAN.md](docs/UAT_PLAN.md) ｜ [CODE_REVIEW_CHECKLIST.md](docs/CODE_REVIEW_CHECKLIST.md) ｜ [RUNBOOK.md](docs/RUNBOOK.md) ｜ [面試與 Demo 指南](docs/INTERVIEW_GUIDE.md)
 
 ## 專案結構
 
